@@ -268,7 +268,10 @@ async function handleAutonomousScheduling({
     return { handled: false };
   }
 
-  const verticalSlug = session.verticalSlug || detectVerticalSlug(userMessage) || 'ventas-atencion-cliente';
+  const verticalSlug =
+    session.verticalSlug ||
+    (parsedChoice?.matchedOffered ? null : detectVerticalSlug(userMessage)) ||
+    'ventas-atencion-cliente';
   const vertical =
     liveCatalog.find((a) => a.slug === verticalSlug) ||
     CATALOG_SEED.find((a) => a.slug === verticalSlug) ||
