@@ -222,8 +222,7 @@ function isBookingIntent(normText, requestedMonth, requestedWeekday, parsedChoic
       normText.includes('otro dia') ||
       normText.includes('otro mes') ||
       normText.includes('semana que viene') ||
-      normText.includes('proxima semana') ||
-      normText.includes('mas adelante')
+      normText.includes('proxima semana')
   );
 }
 
@@ -444,6 +443,22 @@ async function generateGeminiReply(userMessage, session, liveCatalog) {
   return parsed;
 }
 
+function getUruguayTimeGreeting() {
+  try {
+    const hourStr = new Intl.DateTimeFormat('en-US', {
+      timeZone: 'America/Montevideo',
+      hour: 'numeric',
+      hour12: false,
+    }).format(new Date());
+    const h = Number(hourStr);
+    if (h >= 5 && h < 12) return '¡Buen día';
+    if (h >= 12 && h < 20) return '¡Buenas tardes';
+    return '¡Buenas noches';
+  } catch {
+    return '¡Hola';
+  }
+}
+
 function detectGreetingOrSmallTalk(normText) {
   const cleaned = normText.replace(/[¿?¡!.,;:]+/g, ' ').replace(/\s+/g, ' ').trim();
   if (!cleaned) return null;
@@ -451,21 +466,29 @@ function detectGreetingOrSmallTalk(normText) {
   const asksHowAreYou =
     cleaned.includes('como estas') ||
     cleaned.includes('como andas') ||
-    cleaned.includes('todo bien') ||
-    cleaned.includes('que tal') ||
-    cleaned.includes('como va');
+    cleaned.includes('como va') ||
+    cleaned.includes('y vos') ||
+    cleaned.includes('y tu');
 
   const isGreeting =
     /^(h?ola+|buenas?|buen dia|buenos dias|buenas tardes|buenas noches|hey|hi|hello|saludos|que tal|como estas|como andas|todo bien)(\s+(como estas|como andas|todo bien|que tal|che|equipo|vektor))?$/.test(
       cleaned
     );
 
-  if (asksHowAreYou && cleaned.length <= 45) {
-    return 'how_are_you';
-  }
-  if (isGreeting) {
-    return 'greeting';
-  }
+  const isPositiveCheckIn =
+    /^(todo bien|bien|muy bien|excelente|genial|barbaro|de diez|todo en orden)(\s+(gracias|por suerte|por aca|y vos|y tu|che))?$/.test(
+      cleaned
+    );
+
+  const isThanks =
+    /^(gracias|muchas gracias|mil gracias|te agradezco|genial gracias|perfecto gracias|ok gracias|dale gracias)$/.test(
+      cleaned
+    );
+
+  if (isThanks) return 'thanks';
+  if (asksHowAreYou && cleaned.length <= 50) return 'how_are_you';
+  if (isPositiveCheckIn && cleaned.length <= 40) return 'positive_checkin';
+  if (isGreeting) return 'greeting';
   return null;
 }
 
@@ -474,12 +497,28 @@ function generateDeterministicReply(userMessage, session, liveCatalog) {
   const firstName = String(session.contactName || '')
     .split(/\s+/)[0]
     .replace(/[^A-Za-zÁÉÍÓÚÑáéíóúñ]/g, '');
-  const greetName = firstName && firstName.toLowerCase() !== 'whatsapp' ? ` ${firstName}` : '';
+  const cleanName = firstName && firstName.toLowerCase() !== 'whatsapp' ? firstName : '';
+  const greetName = cleanName ? ` ${cleanName}` : '';
+  const commaName = cleanName ? `${cleanName}, ` : '';
 
   const smallTalk = detectGreetingOrSmallTalk(norm);
+  if (smallTalk === 'greeting') {
+    const timeGreet = getUruguayTimeGreeting();
+    return {
+      reply: `${timeGreet}${greetName}! 👋 Bienvenido a *Vektor Agents*.\n\nSoy tu asesor comercial de *Vektor Agents*. ¿Cómo estás? Contame con total confianza: ¿en qué te puedo ayudar hoy?`,
+      verticalSlug: null,
+      companyName: null,
+      monthlyVolume: null,
+      estimatedBudgetUsd: null,
+      wantsHuman: false,
+      isQualified: false,
+      resetContext: true,
+    };
+  }
+
   if (smallTalk === 'how_are_you') {
     return {
-      reply: `¡Todo muy bien por acá${greetName}, gracias por preguntar! 😊 ¿Vos cómo estás?\n\nContame en qué te puedo ayudar hoy: podemos ver cómo automatizar facturas, ventas, publicidad, revisar precios o directamente agendar una reunión cuando te quede cómodo.`,
+      reply: `¡Todo muy bien por acá${greetName}, gracias por preguntar! 😊 Espero que estés teniendo una excelente jornada.\n\nContame un poco sobre tu negocio: ¿qué proceso te gustaría simplificar, ahorrar tiempo o hacer crecer hoy? (Por ejemplo: facturas y controles, ventas por WhatsApp, publicidad o una reunión rápida de 15 min).`,
       verticalSlug: session.verticalSlug || null,
       companyName: session.companyName || null,
       monthlyVolume: session.monthlyVolume || null,
@@ -489,16 +528,27 @@ function generateDeterministicReply(userMessage, session, liveCatalog) {
     };
   }
 
-  if (smallTalk === 'greeting') {
+  if (smallTalk === 'positive_checkin') {
     return {
-      reply: `¡Hola${greetName}! 👋 Bienvenido a *Vektor Agents*. ¿Cómo estás?\n\nContame en qué podemos ayudarte hoy (por ejemplo: automatizar facturas y detectar duplicados, atender ventas por WhatsApp, optimizar pauta digital, conocer precios o agendar una reunión).`,
-      verticalSlug: null,
-      companyName: null,
-      monthlyVolume: null,
-      estimatedBudgetUsd: null,
+      reply: `¡Qué bueno escuchar eso${greetName}! 🙌\n\nContame: ¿en qué te puedo dar una mano hoy para tu empresa? Podemos ver cómo ahorrar horas en *facturación*, acelerar *ventas por WhatsApp*, mejorar *publicidad* o revisar precios y opciones a tu medida.`,
+      verticalSlug: session.verticalSlug || null,
+      companyName: session.companyName || null,
+      monthlyVolume: session.monthlyVolume || null,
+      estimatedBudgetUsd: session.estimatedBudgetUsd || null,
       wantsHuman: false,
-      isQualified: false,
-      resetContext: true,
+      isQualified: Boolean(session.isQualified),
+    };
+  }
+
+  if (smallTalk === 'thanks') {
+    return {
+      reply: `¡Es un placer ayudarte${greetName}! 😊 Quedo a total disposición por acá.\n\nCuando quieras dar el próximo paso —ya sea probar *gratis* el Auditor o reservar 15 min escribiendo *"agendar"*— me escribís y lo coordinamos al instante.`,
+      verticalSlug: session.verticalSlug || null,
+      companyName: session.companyName || null,
+      monthlyVolume: session.monthlyVolume || null,
+      estimatedBudgetUsd: session.estimatedBudgetUsd || null,
+      wantsHuman: false,
+      isQualified: Boolean(session.isQualified),
     };
   }
 
@@ -530,7 +580,7 @@ function generateDeterministicReply(userMessage, session, liveCatalog) {
     ? liveCatalog.find((a) => a.slug === detectedSlug) || null
     : null;
 
-  const faqMatch = matchFaqOrObjection(norm, vertical, liveCatalog);
+  const faqMatch = matchFaqOrObjection(norm, vertical, liveCatalog, cleanName);
   if (faqMatch) {
     return {
       reply: faqMatch.reply,
@@ -546,7 +596,7 @@ function generateDeterministicReply(userMessage, session, liveCatalog) {
   if (wantsHuman) {
     const refName = vertical ? vertical.name : 'agentes de IA a medida';
     return {
-      reply: `¡Sin problema! Dejé marcado tu contacto para *${refName}*${detectedCompany ? ` (${detectedCompany})` : ''}. Si prefieres dejar ya bloqueado un horario en automático sin esperar, respóndeme *"agendar"* y te muestro los próximos espacios libres.`,
+      reply: `¡Con mucho gusto${greetName}! Ya dejé priorizado tu contacto para *${refName}*${detectedCompany ? ` (${detectedCompany})` : ''}.\n\nSi preferís no esperar y dejar bloqueados *15 minutos* ahora mismo, escribime *"agendar"* (o decime si te queda mejor un *martes* o un *jueves*) y te confirmo la invitación al instante.`,
       verticalSlug: detectedSlug,
       companyName: detectedCompany,
       monthlyVolume: detectedVolume,
@@ -561,7 +611,7 @@ function generateDeterministicReply(userMessage, session, liveCatalog) {
     const volText = detectedVolume ? `para *~${detectedVolume} operaciones/mes*` : 'para un volumen inicial';
     const companyLabel = detectedCompany ? ` para *${detectedCompany}*` : '';
     return {
-      reply: `Con gusto, aquí tienes el estimado${companyLabel} en *${vertical.name}* (${volText}):\n• *Modalidad por resultado:* desde *$${estimatedOutcome} USD/mes*.\n• *Suscripción estándar:* desde *$${vertical.baseMonthlyUsd} USD/mes*.\n• *Piloto Acotado de 14 días:* *$1,500 USD* pago único para validar ROI.\n\nSi quieres reservar tu diagnóstico automático ahora mismo, respóndeme *"agendar"* y eliges el horario directo aquí.`,
+      reply: `${commaName}acá tenés los números claros${companyLabel} en *${vertical.name}* (${volText}):\n• *Plan por resultado:* desde *$${estimatedOutcome} USD/mes* (pensado para generar *ahorro* y ROI promedio ${vertical.avgRoiMultiplier}x).\n• *Suscripción estándar:* desde *$${vertical.baseMonthlyUsd} USD/mes*.\n• *Piloto Acotado de 14 días:* *$1,500 USD* pago único con *1 KPI garantizado*.\n\n¿Sentís que este esquema encaja con lo que buscás? Si querés, reservamos 15 min un *martes* o un *jueves* escribiendo *"agendar"*.`,
       verticalSlug: vertical.slug,
       companyName: detectedCompany,
       monthlyVolume: detectedVolume,
@@ -573,8 +623,14 @@ function generateDeterministicReply(userMessage, session, liveCatalog) {
 
   if (vertical && detectedCompany && !session.companyRegisteredNotified) {
     const budget = detectedBudget || vertical.baseMonthlyUsd;
+    const crossSellHint =
+      vertical.slug === 'automatizacion-contable-financiera'
+        ? ' (y si luego sumás *Ventas WhatsApp*, aplicás *10% de descuento*)'
+        : vertical.slug === 'ventas-atencion-cliente'
+          ? ' (y si luego sumás *Auditor de Facturas*, aplicás *10% de descuento*)'
+          : '';
     return {
-      reply: `¡Gracias! Ya registré a *${detectedCompany}* para *${vertical.name}* (desde *$${budget} USD/mes*, despliegue en ${vertical.implementationWeeks} semanas).\n\n¿Quieres que te *agende directo* una reunión de diagnóstico aquí mismo? Solo responde *"agendar"* y te muestro horarios libres al instante.`,
+      reply: `¡Excelente${greetName}! Ya dejé registrada a *${detectedCompany}* para *${vertical.name}* (desde *$${budget} USD/mes*, lista en *${vertical.implementationWeeks} semanas*${crossSellHint}).\n\nPara dar el próximo paso sin vueltas: ¿preferís que reservemos *15 min* un *martes* o un *jueves* para definir tu Piloto de 14 días? Escribime el día o *"agendar"* y te confirmo al instante.`,
       verticalSlug: vertical.slug,
       companyName: detectedCompany,
       monthlyVolume: detectedVolume,
@@ -587,10 +643,10 @@ function generateDeterministicReply(userMessage, session, liveCatalog) {
 
   if (vertical && !askedForCompany) {
     const firstDeliverable = vertical.deliverables?.[0]
-      ? `\nIncluye: ${vertical.deliverables[0]}.`
+      ? `\n• *Beneficio clave:* ${vertical.deliverables[0]}.`
       : '';
     return {
-      reply: `Excelente elección: *${vertical.name}*\n• Esquema: ${vertical.pricingLabel}\n• Tarifa actual: desde *$${vertical.baseMonthlyUsd} USD/mes* (ROI promedio ${vertical.avgRoiMultiplier}x · despliegue ${vertical.implementationWeeks} sem.)${firstDeliverable}\n\nPara prepararte un estimado exacto, cuéntame: ¿cuál es el nombre de tu empresa y qué volumen mensual manejan? (O escribe *"agendar"* si prefieres reservar directo.)`,
+      reply: `¡Muy buena elección${greetName}! *${vertical.name}* es una de nuestras soluciones más comprobadas:\n• *Inversión:* desde *$${vertical.baseMonthlyUsd} USD/mes* (ROI promedio *${vertical.avgRoiMultiplier}x* · listo en *${vertical.implementationWeeks} semanas* o Piloto en *14 días*).${firstDeliverable}\n\nPara prepararte un estimado exacto de *ahorro*, contame: ¿cuál es el nombre de tu empresa y qué volumen mensual manejan? (O decime *"agendar"* si preferís verlo directo en 15 min).`,
       verticalSlug: vertical.slug,
       companyName: null,
       monthlyVolume: detectedVolume,
@@ -605,7 +661,7 @@ function generateDeterministicReply(userMessage, session, liveCatalog) {
     const v5 = activeCatalog.find((a) => a.slug === 'ventas-atencion-cliente');
     const v2 = activeCatalog.find((a) => a.slug === 'gestion-publicidad-digital');
     return {
-      reply: `En *Vektor Agents* atamos el precio a resultados medibles (pilotos de 14 días desde $1,500 USD y planes mensuales desde $890 USD):\n• *#07* Auditor de Facturas y Duplicados (desde $${v7?.baseMonthlyUsd ?? 1350}/mes)\n• *#05* Ventas B2B y Soporte WhatsApp (desde $${v5?.baseMonthlyUsd ?? 1100}/mes)\n• *#02* Publicidad Digital Autónoma (desde $${v2?.baseMonthlyUsd ?? 1450}/mes)\n• Descuentos multi-agente del *10% al 18%*.\n\n¿Cuál te interesa o prefieres escribir *"agendar"* para reservar un diagnóstico directo?`,
+      reply: `Con gusto${greetName}, te paso nuestras referencias claras en USD (sin sorpresas y atadas a resultados):\n• *Piloto Garantizado de 14 días:* desde *$1,500 USD* pago único con 1 KPI medible.\n• *#07 Auditor de Facturas e IVA:* desde *$${v7?.baseMonthlyUsd ?? 1350}/mes* (podés probarlo *gratis* en la web).\n• *#05 Ventas y Soporte WhatsApp 24/7:* desde *$${v5?.baseMonthlyUsd ?? 1100}/mes*.\n• *#02 Publicidad Digital Autónoma:* desde *$${v2?.baseMonthlyUsd ?? 1450}/mes* (y *10% a 18% de ahorro* al combinar verticales).\n\n¿Por cuál de estas soluciones te gustaría empezar, o preferís que lo veamos 15 min un *martes* o un *jueves*?`,
       verticalSlug: null,
       companyName: detectedCompany,
       monthlyVolume: detectedVolume,
@@ -618,7 +674,7 @@ function generateDeterministicReply(userMessage, session, liveCatalog) {
   if (vertical) {
     const est = estimateMonthlyQuoteUsd(vertical, detectedVolume);
     return {
-      reply: `Anotado sobre *${vertical.name}*. Con los datos actuales podemos avanzar con un *Piloto Acotado de 14 días* ($1,500 USD) o plan mensual por resultado desde *$${est} USD/mes*.\n\nResponde *"agendar"* y te confirmo el horario en automático aquí mismo.`,
+      reply: `Perfecto${greetName}, tengo todo anotado para *${vertical.name}*. Podemos avanzar de forma *fácil* con el *Piloto Garantizado de 14 días* ($1,500 USD) o plan mensual por resultado desde *$${est} USD/mes*.\n\n¿Te queda más cómodo reservar 15 min un *martes* o un *jueves* para ponerlo en marcha? Escribime el día o *"agendar"* y te confirmo ahora.`,
       verticalSlug: vertical.slug,
       companyName: detectedCompany,
       monthlyVolume: detectedVolume,
@@ -629,7 +685,7 @@ function generateDeterministicReply(userMessage, session, liveCatalog) {
   }
 
   return {
-    reply: `¡Hola! Soy el asistente autónomo de *Vektor Agents* (https://vektor-agents.cloud.run).\n\nImplementamos *${activeCatalog.length} verticales de agentes de IA* con precios ligados a resultados. Cuéntame qué quieres resolver primero:\n• *#07* Detectar facturas duplicadas y errores de IVA (auditor gratis en la web)\n• *#05* Calificar leads y atender ventas/soporte 24/7\n• *#02* Optimizar campañas de publicidad digital\n• Escribe *catalogo* para ver las 10 verticales, *piloto* o *agendar* para reservar reunión directa.`,
+    reply: `${commaName}gracias por escribirme. En *Vektor Agents* diseñamos soluciones de IA a medida para generar *ahorro* real y más ventas sin complicar a tu equipo.\n\nContame qué te gustaría resolver primero:\n• *#07* Detectar facturas duplicadas y errores de IVA (con prueba *gratis* en https://vektor-agents.cloud.run)\n• *#05* Atender clientes y cerrar ventas por WhatsApp 24/7\n• *#02* Optimizar pauta digital con control de presupuesto\n\nTambién podés escribir *"catalogo"* para ver las ${activeCatalog.length} soluciones o *"agendar"* para charlar 15 min.`,
     verticalSlug: null,
     companyName: detectedCompany,
     monthlyVolume: detectedVolume,
