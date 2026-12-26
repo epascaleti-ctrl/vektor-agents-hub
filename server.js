@@ -216,6 +216,37 @@ app.post('/api/whatsapp/simulate', async (req, res) => {
   }
 });
 
+app.get('/privacidad', (_req, res) => {
+  res.setHeader('Content-Type', 'text/html; charset=utf-8');
+  res.send(`<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Política de Privacidad — Vektor Agents</title>
+  <style>
+    body{font-family:system-ui,-apple-system,sans-serif;max-width:760px;margin:40px auto;padding:0 20px;line-height:1.65;color:#111318;background:#f7f6f2}
+    h1,h2{letter-spacing:-0.02em}
+    .card{background:#fff;border:1px solid #e2dfd5;border-radius:12px;padding:28px}
+    a{color:#0d6e52}
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>Política de Privacidad — Vektor Agents</h1>
+    <p><strong>Última actualización:</strong> 26 de diciembre de 2026</p>
+    <p><strong>Vektor Agents</strong> opera la plataforma comercial <a href="https://vektor-agents.cloud.run">vektor-agents.cloud.run</a> y sus canales oficiales de atención vía WhatsApp Business Cloud API.</p>
+    <h2>1. Datos que recopilamos</h2>
+    <p>Recopilamos únicamente la información comercial que el usuario comparte voluntariamente al solicitar cotizaciones, pruebas de auditoría o escribirnos por WhatsApp: nombre, empresa, correo electrónico, número de teléfono y mensajes de consulta.</p>
+    <h2>2. Finalidad del uso</h2>
+    <p>Utilizamos estos datos exclusivamente para responder consultas comerciales, preparar simulaciones de ROI, gestionar propuestas solicitadas y dar seguimiento al servicio contratado. Nunca vendemos datos a terceros ni entrenamos modelos públicos con información confidencial de clientes.</p>
+    <h2>3. Eliminación de datos y contacto</h2>
+    <p>Puedes solicitar el acceso, corrección o eliminación total de tus datos en cualquier momento escribiendo a <a href="mailto:epascaleti@gmail.com">epascaleti@gmail.com</a> o vía WhatsApp comercial.</p>
+  </div>
+</body>
+</html>`);
+});
+
 const distDir = path.join(__dirname, 'dist');
 if (fs.existsSync(distDir)) {
   app.use(express.static(distDir, { maxAge: '1h', index: false }));
