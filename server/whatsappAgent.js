@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { applicationDefault } from 'firebase-admin/app';
 import { CATALOG_SEED } from '../shared/catalogData.js';
 import {
   buildFullSystemPrompt,
@@ -396,52 +397,60 @@ async function handleAutonomousScheduling({
   };
 }
 
-async function generateGeminiReply(userMessage, session, liveCatalog) {
-  const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey) return null;
+let cachedVertexToken = null;
+let cachedVertexTokenExpiry = 0;
 
-  const systemPrompt = buildFullSystemPrompt(liveCatalog, session);
-
-  const historyText = (session.history || [])
-    .slice(-10)
-    .map((m) => `${m.role === 'user' ? 'Cliente' : 'Agente'}: ${m.text}`)
-    .join('\n');
-
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`;
-  const res = await fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      systemInstruction: { parts: [{ text: systemPrompt }] },
-      contents: [
-        {
-          role: 'user',
-          parts: [
-            {
-              text: `${historyText ? `Historial reciente:\n${historyText}\n\n` : ''}Nuevo mensaje del cliente:\n${userMessage}`,
-            },
-          ],
-        },
-      ],
-      generationConfig: {
-        temperature: 0.4,
-        maxOutputTokens: 900,
-        responseMimeType: 'application/json',
-        thinkingConfig: { thinkingBudget: 0 },
-      },
-    }),
-  });
-
-  if (!res.ok) {
-    const errText = await res.text().catch(() => '');
-    throw new Error(`Gemini HTTP ${res.status}: ${errText.slice(0, 200)}`);
+async function getVertexAccessToken() {
+  if (process.env.VERTEX_ACCESS_TOKEN) {
+    return process.env.VERTEX_ACCESS_TOKEN;
   }
-  const data = await res.json();
+  const now = Date.now();
+  if (cachedVertexToken && now < cachedVertexTokenExpiry - 60_000) {
+    return cachedVertexToken;
+  }
+
+  // 1. Fast path on Cloud Run / GCE via metadata server
+  try {
+    const metaRes = await fetch(
+      'http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token',
+      {
+        headers: { 'Metadata-Flavor': 'Google' },
+        signal: AbortSignal.timeout(1500),
+      }
+    );
+    if (metaRes.ok) {
+      const meta = await metaRes.json();
+      if (meta?.access_token) {
+        cachedVertexToken = meta.access_token;
+        cachedVertexTokenExpiry = now + (Number(meta.expires_in) || 3000) * 1000;
+        return cachedVertexToken;
+      }
+    }
+  } catch {
+    // Not running on GCE/Cloud Run metadata server; fall back to ADC below
+  }
+
+  // 2. Application Default Credentials fallback
+  try {
+    const tokenObj = await applicationDefault().getAccessToken();
+    if (tokenObj?.access_token) {
+      cachedVertexToken = tokenObj.access_token;
+      cachedVertexTokenExpiry = now + (Number(tokenObj.expires_in) || 3000) * 1000;
+      return cachedVertexToken;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+function parseGeminiJsonResponse(data) {
   const rawText = (data?.candidates?.[0]?.content?.parts?.[0]?.text || '')
     .trim()
     .replace(/^```json\s*/i, '')
     .replace(/^```\s*/i, '')
     .replace(/\s*```$/i, '');
+  if (!rawText) return null;
   const parsed = JSON.parse(rawText);
   if (!parsed || typeof parsed.reply !== 'string' || !parsed.reply.trim()) {
     return null;
@@ -450,6 +459,102 @@ async function generateGeminiReply(userMessage, session, liveCatalog) {
     parsed.companyName = null;
   }
   return parsed;
+}
+
+async function generateGeminiReply(userMessage, session, liveCatalog) {
+  const systemPrompt = buildFullSystemPrompt(liveCatalog, session);
+
+  const historyText = (session.history || [])
+    .slice(-10)
+    .map((m) => `${m.role === 'user' ? 'Cliente' : 'Agente'}: ${m.text}`)
+    .join('\n');
+
+  const requestPayload = {
+    systemInstruction: { role: 'system', parts: [{ text: systemPrompt }] },
+    contents: [
+      {
+        role: 'user',
+        parts: [
+          {
+            text: `${historyText ? `Historial reciente:\n${historyText}\n\n` : ''}Nuevo mensaje del cliente:\n${userMessage}`,
+          },
+        ],
+      },
+    ],
+    generationConfig: {
+      maxOutputTokens: 1400,
+      responseMimeType: 'application/json',
+    },
+  };
+
+  // Primary: Vertex AI Gemini 3.5 Flash-Lite (global endpoint: highest availability & lowest PayGo rate)
+  const vertexEnabled = process.env.VERTEX_ENABLED !== 'false';
+  const vertexProject =
+    process.env.VERTEX_PROJECT_ID ||
+    process.env.GOOGLE_CLOUD_PROJECT ||
+    process.env.GCLOUD_PROJECT ||
+    'complete-coyote-6lhpf';
+  const vertexLocation = process.env.VERTEX_LOCATION || 'global';
+  const primaryModel = process.env.VERTEX_MODEL || 'gemini-3.5-flash-lite';
+  const candidateModels = [...new Set([primaryModel, 'gemini-3.8-flash'])];
+
+  if (vertexEnabled && vertexProject) {
+    const accessToken = await getVertexAccessToken();
+    if (accessToken) {
+      const host =
+        vertexLocation === 'global'
+          ? 'aiplatform.googleapis.com'
+          : `${vertexLocation}-aiplatform.googleapis.com`;
+      const headers = {
+        Authorization: `Bearer ${accessToken}`,
+        'Content-Type': 'application/json',
+      };
+      if (process.env.VERTEX_USER_PROJECT) {
+        headers['X-Goog-User-Project'] = process.env.VERTEX_USER_PROJECT;
+      }
+
+      for (const modelId of candidateModels) {
+        const vertexUrl = `https://${host}/v1/projects/${encodeURIComponent(vertexProject)}/locations/${encodeURIComponent(vertexLocation)}/publishers/google/models/${encodeURIComponent(modelId)}:generateContent`;
+        const res = await fetch(vertexUrl, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify(requestPayload),
+        });
+        if (res.ok) {
+          const data = await res.json();
+          const parsed = parseGeminiJsonResponse(data);
+          if (parsed) {
+            return { ...parsed, _engine: `vertex-${modelId}` };
+          }
+        } else {
+          const errText = await res.text().catch(() => '');
+          console.warn(`[WhatsApp Agent] Vertex AI (${modelId}) HTTP ${res.status}: ${errText.slice(0, 220)}`);
+        }
+      }
+    }
+  }
+
+  // Secondary fallback: Google AI Studio API Key (if configured and funded)
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey) return null;
+
+  const aiStudioUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${encodeURIComponent(apiKey)}`;
+  const res = await fetch(aiStudioUrl, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      ...requestPayload,
+      systemInstruction: { parts: [{ text: systemPrompt }] },
+    }),
+  });
+
+  if (!res.ok) {
+    const errText = await res.text().catch(() => '');
+    throw new Error(`Gemini HTTP ${res.status}: ${errText.slice(0, 200)}`);
+  }
+  const data = await res.json();
+  const parsed = parseGeminiJsonResponse(data);
+  return parsed ? { ...parsed, _engine: 'gemini-3.5-flash-lite' } : null;
 }
 
 function getUruguayTimeGreeting() {
@@ -785,7 +890,7 @@ export async function processWhatsAppIncoming({
     nextOfferedSlots = [];
     try {
       decision = await generateGeminiReply(text, session, liveCatalog);
-      if (decision) engine = 'gemini-2.5-flash';
+      if (decision) engine = decision._engine || 'vertex-gemini-2.5-flash';
     } catch (err) {
       console.warn('[WhatsApp Agent] Gemini fallback to sales knowledge engine:', err.message);
     }
@@ -957,7 +1062,12 @@ export function getWhatsAppConfigStatus() {
     accessTokenConfigured: Boolean(process.env.WHATSAPP_ACCESS_TOKEN),
     phoneNumberIdConfigured: Boolean(process.env.WHATSAPP_PHONE_NUMBER_ID),
     appSecretConfigured: Boolean(process.env.WHATSAPP_APP_SECRET),
-    geminiConfigured: Boolean(process.env.GEMINI_API_KEY),
+    geminiConfigured: Boolean(
+      process.env.VERTEX_ENABLED !== 'false' || process.env.GEMINI_API_KEY
+    ),
+    vertexAiEnabled: process.env.VERTEX_ENABLED !== 'false',
+    vertexLocation: process.env.VERTEX_LOCATION || 'global',
+    vertexModel: process.env.VERTEX_MODEL || 'gemini-3.5-flash-lite',
     knowledgeBaseLoaded: true,
     liveCatalogSync: true,
     autonomousBookingEnabled: true,
@@ -967,4 +1077,52 @@ export function getWhatsAppConfigStatus() {
         process.env.WHATSAPP_PHONE_NUMBER_ID
     ),
   };
+}
+
+export async function probeVertexAi() {
+  if (process.env.VERTEX_ENABLED === 'false') {
+    return { status: 'disabled', engine: null, error: null };
+  }
+  const vertexProject =
+    process.env.VERTEX_PROJECT_ID ||
+    process.env.GOOGLE_CLOUD_PROJECT ||
+    process.env.GCLOUD_PROJECT ||
+    'complete-coyote-6lhpf';
+  const vertexLocation = process.env.VERTEX_LOCATION || 'global';
+  const primaryModel = process.env.VERTEX_MODEL || 'gemini-3.5-flash-lite';
+  const candidateModels = [...new Set([primaryModel, 'gemini-3.8-flash'])];
+
+  const accessToken = await getVertexAccessToken();
+  if (!accessToken) {
+    return { status: 'no_adc', engine: null, error: 'No OAuth token available in this environment' };
+  }
+  const host =
+    vertexLocation === 'global'
+      ? 'aiplatform.googleapis.com'
+      : `${vertexLocation}-aiplatform.googleapis.com`;
+  let lastError = null;
+  for (const modelId of candidateModels) {
+    try {
+      const url = `https://${host}/v1/projects/${encodeURIComponent(vertexProject)}/locations/${encodeURIComponent(vertexLocation)}/publishers/google/models/${encodeURIComponent(modelId)}:generateContent`;
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          contents: [{ role: 'user', parts: [{ text: 'Responde solo JSON {"ok":true}' }] }],
+          generationConfig: { maxOutputTokens: 32, responseMimeType: 'application/json' },
+        }),
+      });
+      if (res.ok) {
+        return { status: 'ready', engine: `vertex-${modelId}`, location: vertexLocation, error: null };
+      }
+      const errText = await res.text().catch(() => '');
+      lastError = `${modelId} HTTP ${res.status}: ${errText.slice(0, 160)}`;
+    } catch (err) {
+      lastError = `${modelId}: ${err.message}`;
+    }
+  }
+  return { status: 'error', engine: null, location: vertexLocation, error: lastError };
 }

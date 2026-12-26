@@ -8,6 +8,7 @@ import { getFirestore } from 'firebase-admin/firestore';
 import { CATALOG_SEED } from './shared/catalogData.js';
 import {
   getWhatsAppConfigStatus,
+  probeVertexAi,
   processWhatsAppIncoming,
   sendWhatsAppMessage,
   verifyMetaSignature,
@@ -25,6 +26,7 @@ const firebaseConfig = JSON.parse(fs.readFileSync(configPath, 'utf8'));
 let adminDb = null;
 let adminAuth = null;
 let catalogSeeded = false;
+let vertexAiStatus = { status: 'pending', engine: null, error: null };
 
 try {
   const adminApp =
@@ -106,6 +108,7 @@ app.get('/api/health', (_req, res) => {
     service: 'vektor-agents-hub',
     catalogSeeded,
     whatsappReady: getWhatsAppConfigStatus().readyForMetaLive,
+    vertexAi: vertexAiStatus,
     timestamp: new Date().toISOString(),
   });
 });
@@ -340,5 +343,14 @@ app.listen(port, host, () => {
     })
     .catch((err) => {
       console.warn('[Vektor Agents] Deferred catalog seed notice:', err.message);
+    });
+  probeVertexAi()
+    .then((result) => {
+      vertexAiStatus = result;
+      console.log(`[Vektor Agents] Vertex AI probe: ${JSON.stringify(result)}`);
+    })
+    .catch((err) => {
+      vertexAiStatus = { status: 'error', engine: null, error: err.message };
+      console.warn('[Vektor Agents] Vertex AI probe failed:', err.message);
     });
 });
