@@ -109,6 +109,7 @@ export interface UserProfile {
 
 export type ActiveTab =
   | 'catalogo'
+  | 'auditor'
   | 'calculadora'
   | 'demos'
   | 'propuesta'

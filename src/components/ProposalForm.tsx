@@ -13,6 +13,7 @@ export interface ProposalPrefill {
   projectedSavingsUsd?: number;
   pricingPreference?: PricingPreference;
   quoteId?: string;
+  notes?: string;
 }
 
 interface ProposalFormProps {
@@ -78,7 +79,7 @@ export function ProposalForm({
   );
   const [pricingPreference, setPricingPreference] =
     useState<PricingPreference>('por_resultado');
-  const [notes, setNotes] = useState('');
+  const [notes, setNotes] = useState(prefill?.notes || '');
   const [submitting, setSubmitting] = useState(false);
   const [submittedId, setSubmittedId] = useState<string | null>(null);
   const [validationError, setValidationError] = useState('');
@@ -94,6 +95,7 @@ export function ProposalForm({
     if (prefill.companyName) setCompanyName(prefill.companyName);
     if (prefill.pricingPreference)
       setPricingPreference(prefill.pricingPreference);
+    if (prefill.notes) setNotes(prefill.notes);
     setSubmittedId(null);
   }, [prefill]);
 

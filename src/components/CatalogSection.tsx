@@ -11,6 +11,7 @@ import type { AgentCategory, AgentSolution } from '../types';
 
 interface CatalogSectionProps {
   agents: AgentSolution[];
+  onOpenAuditor: () => void;
   onOpenCalculator: (agentSlug: string) => void;
   onOpenDemo: (agentSlug: string) => void;
   onRequestProposal: (agentSlug: string) => void;
@@ -34,6 +35,7 @@ function formatUsd(amount: number): string {
 
 export function CatalogSection({
   agents,
+  onOpenAuditor,
   onOpenCalculator,
   onOpenDemo,
   onRequestProposal,
@@ -80,6 +82,15 @@ export function CatalogSection({
           </p>
           <div className="hero-actions">
             <button
+              id="hero-cta-auditor"
+              type="button"
+              className="btn btn-emerald"
+              onClick={onOpenAuditor}
+            >
+              Auditar facturas gratis (#07)
+              <ArrowRight size={15} />
+            </button>
+            <button
               id="hero-cta-calculator"
               type="button"
               className="btn btn-primary"
@@ -96,15 +107,6 @@ export function CatalogSection({
             >
               <Play size={15} />
               Probar demos interactivas
-            </button>
-            <button
-              id="hero-cta-proposal"
-              type="button"
-              className="btn btn-emerald"
-              onClick={() => onRequestProposal(agents[0]?.slug || '')}
-            >
-              Solicitar propuesta
-              <ArrowRight size={15} />
             </button>
           </div>
           <p className="hero-thesis">

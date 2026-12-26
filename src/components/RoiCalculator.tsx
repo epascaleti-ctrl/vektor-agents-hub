@@ -1,5 +1,11 @@
 import { useMemo, useState } from 'react';
-import { ArrowRight, BookmarkCheck, Calculator } from 'lucide-react';
+import {
+  ArrowRight,
+  BookmarkCheck,
+  Calculator,
+  MessageCircle,
+  Printer,
+} from 'lucide-react';
 import type { AgentSolution, QuoteTier } from '../types';
 
 interface RoiCalculatorProps {
@@ -25,6 +31,7 @@ interface RoiCalculatorProps {
     pricingTier: QuoteTier;
     quoteId?: string;
   }) => void;
+  onShareWhatsApp: (message: string) => void;
 }
 
 function formatUsd(val: number): string {
@@ -40,6 +47,7 @@ export function RoiCalculator({
   initialAgentSlug,
   onSaveQuote,
   onConvertToProposal,
+  onShareWhatsApp,
 }: RoiCalculatorProps) {
   const [selectedSlug, setSelectedSlug] = useState(
     initialAgentSlug || agents[0]?.slug || ''
@@ -391,6 +399,28 @@ export function RoiCalculator({
               <Calculator size={15} />
               Convertir en propuesta
               <ArrowRight size={15} />
+            </button>
+            <button
+              id="btn-quote-whatsapp"
+              type="button"
+              className="btn btn-secondary"
+              onClick={() =>
+                onShareWhatsApp(
+                  `Hola! Simulé ${agent.name} en Vektor Agents${companyName.trim() ? ` para ${companyName.trim()}` : ''}: inversión estimada ${formatUsd(calc.estimatedMonthlyPriceUsd)}/mes, ahorro neto +${formatUsd(calc.projectedMonthlySavingsUsd)}/mes (ROI anual ${calc.projectedAnnualRoiPct}%). Quiero coordinar una demo.`
+                )
+              }
+            >
+              <MessageCircle size={15} />
+              Enviar por WhatsApp
+            </button>
+            <button
+              id="btn-quote-print"
+              type="button"
+              className="btn btn-secondary"
+              onClick={() => window.print()}
+            >
+              <Printer size={15} />
+              PDF / Imprimir
             </button>
           </div>
         </aside>

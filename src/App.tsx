@@ -3,10 +3,12 @@ import { onAuthStateChanged, type User } from 'firebase/auth';
 import {
   BriefcaseBusiness,
   Calculator,
+  FileSearch,
   FileSpreadsheet,
   LayoutGrid,
   LogIn,
   LogOut,
+  MessageCircle,
   Play,
   ShieldCheck,
 } from 'lucide-react';
@@ -39,6 +41,7 @@ import {
   updateClientProposalNotes,
 } from './lib/firestoreService';
 import { CatalogSection } from './components/CatalogSection';
+import { InvoiceAuditor } from './components/InvoiceAuditor';
 import { RoiCalculator } from './components/RoiCalculator';
 import { DemoLab } from './components/DemoLab';
 import {
@@ -57,6 +60,9 @@ import type {
   QuoteTier,
   RoiQuote,
 } from './types';
+
+// Optional: set E.164 digits without '+' (e.g. '59899123456') to route directly to your WhatsApp Business number.
+const WHATSAPP_BUSINESS_NUMBER = '';
 
 interface BannerNotice {
   kind: 'success' | 'warning' | 'error';
@@ -84,6 +90,14 @@ export function App() {
   const [proposalPrefill, setProposalPrefill] =
     useState<ProposalPrefill | null>(null);
   const [banner, setBanner] = useState<BannerNotice | null>(null);
+
+  function openWhatsApp(message: string) {
+    const base = WHATSAPP_BUSINESS_NUMBER
+      ? `https://wa.me/${WHATSAPP_BUSINESS_NUMBER}`
+      : 'https://wa.me/';
+    const url = `${base}?text=${encodeURIComponent(message)}`;
+    window.open(url, '_blank', 'noopener,noreferrer');
+  }
 
   // Public catalog listener
   useEffect(() => {
@@ -273,7 +287,7 @@ export function App() {
       await saveDemoRun(activeUser, payload);
       setBanner({
         kind: 'success',
-        text: `Ejecución de ${payload.agentName} guardada en tu portal.`,
+        text: `Resultado de ${payload.agentName} guardado en tu portal.`,
       });
       return true;
     } catch (err) {
@@ -282,7 +296,7 @@ export function App() {
         text:
           err instanceof Error
             ? err.message
-            : 'No se pudo guardar la simulación.',
+            : 'No se pudo guardar la ejecución.',
       });
       return false;
     }
@@ -413,6 +427,15 @@ export function App() {
               <LayoutGrid size={15} />
               Catálogo
               <span className="nav-count">{agents.length}</span>
+            </button>
+            <button
+              id="nav-auditor"
+              type="button"
+              className={`nav-btn ${activeTab === 'auditor' ? 'active' : ''}`}
+              onClick={() => setActiveTab('auditor')}
+            >
+              <FileSearch size={15} />
+              Auditor Facturas
             </button>
             <button
               id="nav-calculadora"
@@ -562,6 +585,10 @@ export function App() {
         {activeTab === 'catalogo' && (
           <CatalogSection
             agents={agents}
+            onOpenAuditor={() => {
+              setActiveTab('auditor');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
             onOpenCalculator={(slug) => {
               setCalcAgentSlug(slug);
               setActiveTab('calculadora');
@@ -577,6 +604,23 @@ export function App() {
               setActiveTab('propuesta');
               window.scrollTo({ top: 0, behavior: 'smooth' });
             }}
+          />
+        )}
+
+        {activeTab === 'auditor' && (
+          <InvoiceAuditor
+            onSaveAuditRun={handleSaveDemoRun}
+            onRequestImplementation={(prefill) => {
+              setProposalPrefill({
+                agentSlug: prefill.agentSlug,
+                projectedSavingsUsd: prefill.projectedSavingsUsd,
+                pricingPreference: 'por_resultado',
+                notes: prefill.notes,
+              });
+              setActiveTab('propuesta');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+            onShareWhatsApp={openWhatsApp}
           />
         )}
 
@@ -602,6 +646,7 @@ export function App() {
               setActiveTab('propuesta');
               window.scrollTo({ top: 0, behavior: 'smooth' });
             }}
+            onShareWhatsApp={openWhatsApp}
           />
         )}
 
@@ -686,6 +731,20 @@ export function App() {
           />
         )}
       </main>
+
+      <button
+        id="floating-whatsapp-cta"
+        type="button"
+        className="floating-wa-btn"
+        onClick={() =>
+          openWhatsApp(
+            'Hola! Estoy visitando Vektor Agents (https://vektor-agents.cloud.run) y quiero consultar por un piloto de agentes IA para mi empresa.'
+          )
+        }
+      >
+        <MessageCircle size={17} />
+        WhatsApp Comercial
+      </button>
 
       <footer className="site-footer">
         <div className="footer-inner">
