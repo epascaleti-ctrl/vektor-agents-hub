@@ -58,13 +58,16 @@ const VERTICAL_KEYWORDS = [
 ];
 
 const NON_COMPANY_STARTERS = new Set([
-  'hola', 'buenas', 'buen', 'si', 'sí', 'no', 'ok', 'okey', 'dale', 'genial',
-  'perfecto', 'gracias', 'quiero', 'necesito', 'cuanto', 'cuánto', 'como',
-  'cómo', 'cual', 'cuál', 'que', 'qué', 'tengo', 'unos', 'aprox', 'mas',
-  'más', 'menos', 'pero', 'para', 'por', 'con', 'sin', 'me', 'mi', 'nos',
-  'estoy', 'estamos', 'busco', 'precio', 'costo', 'piloto', 'catalogo',
-  'agendar', 'agendame', 'agenda', 'reunion', 'llamada', 'lunes', 'martes',
-  'miercoles', 'jueves', 'viernes', 'sabado', 'domingo', 'manana', 'hoy',
+  'hola', 'holaa', 'holaaa', 'ola', 'olaa', 'buenas', 'buenos', 'buen', 'dias',
+  'tardes', 'noches', 'hey', 'alo', 'todo', 'bien', 'tal', 'si', 'sí', 'no',
+  'ok', 'okey', 'dale', 'genial', 'perfecto', 'gracias', 'quiero', 'necesito',
+  'cuanto', 'cuánto', 'como', 'cómo', 'cual', 'cuál', 'que', 'qué', 'tengo',
+  'unos', 'aprox', 'mas', 'más', 'menos', 'pero', 'para', 'por', 'con', 'sin',
+  'me', 'mi', 'nos', 'estoy', 'estamos', 'busco', 'precio', 'costo', 'piloto',
+  'catalogo', 'agendar', 'agendame', 'agenda', 'reunion', 'llamada', 'lunes',
+  'martes', 'miercoles', 'jueves', 'viernes', 'sabado', 'domingo', 'manana',
+  'hoy', 'enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio',
+  'agosto', 'septiembre', 'setiembre', 'octubre', 'noviembre', 'diciembre',
 ]);
 
 let cachedCatalog = null;
@@ -441,8 +444,64 @@ async function generateGeminiReply(userMessage, session, liveCatalog) {
   return parsed;
 }
 
+function detectGreetingOrSmallTalk(normText) {
+  const cleaned = normText.replace(/[¿?¡!.,;:]+/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!cleaned) return null;
+
+  const asksHowAreYou =
+    cleaned.includes('como estas') ||
+    cleaned.includes('como andas') ||
+    cleaned.includes('todo bien') ||
+    cleaned.includes('que tal') ||
+    cleaned.includes('como va');
+
+  const isGreeting =
+    /^(h?ola+|buenas?|buen dia|buenos dias|buenas tardes|buenas noches|hey|hi|hello|saludos|que tal|como estas|como andas|todo bien)(\s+(como estas|como andas|todo bien|que tal|che|equipo|vektor))?$/.test(
+      cleaned
+    );
+
+  if (asksHowAreYou && cleaned.length <= 45) {
+    return 'how_are_you';
+  }
+  if (isGreeting) {
+    return 'greeting';
+  }
+  return null;
+}
+
 function generateDeterministicReply(userMessage, session, liveCatalog) {
   const norm = normalizeText(userMessage);
+  const firstName = String(session.contactName || '')
+    .split(/\s+/)[0]
+    .replace(/[^A-Za-zÁÉÍÓÚÑáéíóúñ]/g, '');
+  const greetName = firstName && firstName.toLowerCase() !== 'whatsapp' ? ` ${firstName}` : '';
+
+  const smallTalk = detectGreetingOrSmallTalk(norm);
+  if (smallTalk === 'how_are_you') {
+    return {
+      reply: `¡Todo muy bien por acá${greetName}, gracias por preguntar! 😊 ¿Vos cómo estás?\n\nContame en qué te puedo ayudar hoy: podemos ver cómo automatizar facturas, ventas, publicidad, revisar precios o directamente agendar una reunión cuando te quede cómodo.`,
+      verticalSlug: session.verticalSlug || null,
+      companyName: session.companyName || null,
+      monthlyVolume: session.monthlyVolume || null,
+      estimatedBudgetUsd: session.estimatedBudgetUsd || null,
+      wantsHuman: false,
+      isQualified: Boolean(session.isQualified),
+    };
+  }
+
+  if (smallTalk === 'greeting') {
+    return {
+      reply: `¡Hola${greetName}! 👋 Bienvenido a *Vektor Agents*. ¿Cómo estás?\n\nContame en qué podemos ayudarte hoy (por ejemplo: automatizar facturas y detectar duplicados, atender ventas por WhatsApp, optimizar pauta digital, conocer precios o agendar una reunión).`,
+      verticalSlug: null,
+      companyName: null,
+      monthlyVolume: null,
+      estimatedBudgetUsd: null,
+      wantsHuman: false,
+      isQualified: false,
+      resetContext: true,
+    };
+  }
+
   const lastAgentText =
     [...(session.history || [])].reverse().find((m) => m.role === 'agent')?.text || '';
   const askedForCompany = normalizeText(lastAgentText).includes('nombre de tu empresa');
@@ -512,7 +571,7 @@ function generateDeterministicReply(userMessage, session, liveCatalog) {
     };
   }
 
-  if (vertical && detectedCompany) {
+  if (vertical && detectedCompany && !session.companyRegisteredNotified) {
     const budget = detectedBudget || vertical.baseMonthlyUsd;
     return {
       reply: `¡Gracias! Ya registré a *${detectedCompany}* para *${vertical.name}* (desde *$${budget} USD/mes*, despliegue en ${vertical.implementationWeeks} semanas).\n\n¿Quieres que te *agende directo* una reunión de diagnóstico aquí mismo? Solo responde *"agendar"* y te muestro horarios libres al instante.`,
@@ -522,6 +581,7 @@ function generateDeterministicReply(userMessage, session, liveCatalog) {
       estimatedBudgetUsd: budget,
       wantsHuman: false,
       isQualified: true,
+      markCompanyNotified: true,
     };
   }
 
@@ -609,7 +669,16 @@ export async function processWhatsAppIncoming({
     try {
       const snap = await sessionRef.get();
       if (snap.exists) {
-        session = { ...session, ...snap.data() };
+        const stored = snap.data();
+        const ageMs = stored?.updatedAt ? Date.now() - Date.parse(stored.updatedAt) : 0;
+        const isStaleGreeting = ageMs > 2 * 60 * 60 * 1000 && Boolean(detectGreetingOrSmallTalk(normalizeText(text)));
+        if (!isStaleGreeting) {
+          session = { ...session, ...stored };
+          // Sanitize any legacy greeting accidentally stored as companyName (e.g. "Ola")
+          if (session.companyName && NON_COMPANY_STARTERS.has(normalizeText(session.companyName))) {
+            session.companyName = null;
+          }
+        }
       }
     } catch (err) {
       console.warn('[WhatsApp Agent] Session read skipped:', err.message);
@@ -660,8 +729,13 @@ export async function processWhatsAppIncoming({
     }
   }
 
-  const nextVertical = decision.verticalSlug || session.verticalSlug || 'ventas-atencion-cliente';
-  const nextCompany = decision.companyName || session.companyName || `Prospecto WhatsApp +${cleanPhone}`;
+  const resetCtx = Boolean(decision.resetContext);
+  const nextVertical = resetCtx
+    ? null
+    : decision.verticalSlug || session.verticalSlug || 'ventas-atencion-cliente';
+  const nextCompany = resetCtx
+    ? null
+    : decision.companyName || session.companyName || `Prospecto WhatsApp +${cleanPhone}`;
   const matchedAgent =
     liveCatalog.find((a) => a.slug === nextVertical) ||
     CATALOG_SEED.find((a) => a.slug === nextVertical) ||
@@ -669,7 +743,7 @@ export async function processWhatsAppIncoming({
   const nextBudget = Number(decision.estimatedBudgetUsd) || matchedAgent.baseMonthlyUsd;
 
   const updatedHistory = [
-    ...(Array.isArray(session.history) ? session.history : []),
+    ...(resetCtx ? [] : Array.isArray(session.history) ? session.history : []),
     { role: 'user', text: String(text).slice(0, 600), at: now },
     { role: 'agent', text: String(decision.reply).slice(0, 1000), at: now },
   ].slice(-14);
@@ -677,16 +751,19 @@ export async function processWhatsAppIncoming({
   const nextSession = {
     phone: cleanPhone,
     contactName: (contactName || session.contactName || `WhatsApp +${cleanPhone}`).slice(0, 120),
-    verticalSlug: decision.verticalSlug || session.verticalSlug || null,
-    companyName: decision.companyName || session.companyName || null,
-    monthlyVolume: decision.monthlyVolume || session.monthlyVolume || null,
-    estimatedBudgetUsd: nextBudget,
-    isQualified: Boolean(decision.isQualified || session.isQualified),
-    wantsHuman: Boolean(decision.wantsHuman || session.wantsHuman),
+    verticalSlug: resetCtx ? null : decision.verticalSlug || session.verticalSlug || null,
+    companyName: resetCtx ? null : decision.companyName || session.companyName || null,
+    monthlyVolume: resetCtx ? null : decision.monthlyVolume || session.monthlyVolume || null,
+    estimatedBudgetUsd: resetCtx ? null : nextBudget,
+    isQualified: resetCtx ? false : Boolean(decision.isQualified || session.isQualified),
+    wantsHuman: resetCtx ? false : Boolean(decision.wantsHuman || session.wantsHuman),
+    companyRegisteredNotified: resetCtx
+      ? false
+      : Boolean(decision.markCompanyNotified || session.companyRegisteredNotified),
     awaitingBookingSlot: nextAwaitingSlot,
     offeredSlots: nextOfferedSlots,
     lastBookingId: confirmedBooking ? confirmedBooking.id : session.lastBookingId || null,
-    turns: (session.turns || 0) + 1,
+    turns: resetCtx ? 1 : (session.turns || 0) + 1,
     history: updatedHistory,
     updatedAt: now,
   };
