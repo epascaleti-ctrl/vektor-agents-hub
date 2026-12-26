@@ -61,8 +61,7 @@ import type {
   RoiQuote,
 } from './types';
 
-// Optional: set E.164 digits without '+' (e.g. '59899123456') to route directly to your WhatsApp Business number.
-const WHATSAPP_BUSINESS_NUMBER = '';
+const WHATSAPP_BUSINESS_NUMBER = '59897973221';
 
 interface BannerNotice {
   kind: 'success' | 'warning' | 'error';
