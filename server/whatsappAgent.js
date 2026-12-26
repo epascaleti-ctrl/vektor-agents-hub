@@ -362,9 +362,11 @@ async function handleAutonomousScheduling({
         .map((g, idx) => `*${idx + 1}.* ${g.dateLabel} — Horarios: ${g.hoursText} hs`)
         .join('\n');
       const offeredDefaults = groups.map((g) => g.defaultSlot);
+      const sampleIdx = groups.length >= 2 ? 2 : 1;
+      const sampleDay = groups[sampleIdx - 1].day;
       return {
         handled: true,
-        reply: `Estos son todos los *${requestedWeekday.plural} disponibles en ${monthLabel}* (hora Uruguay):\n${lines}\n\nResponde con la opción y hora que prefieras (ej. *"2 a las 15"* o *"el ${groups[0].day} a las 11"*, o solo *"1"* para el primer horario) y te la confirmo al instante.`,
+        reply: `Estos son los *${requestedWeekday.plural} disponibles en ${monthLabel}* (hora Uruguay):\n${lines}\n\nResponde con la opción y hora que prefieras (ej. *"${sampleIdx} a las 15"* o *"el ${sampleDay} a las 11"*, o solo *"1"* para el primer horario) y te la confirmo al instante.`,
         awaitingBookingSlot: true,
         offeredSlots: offeredDefaults,
         booking: null,

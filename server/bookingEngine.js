@@ -200,16 +200,23 @@ export async function getWeekdaySlotsForMonth(adminDb, dayOfWeek, targetYearMont
   let year = targetYearMonth ? targetYearMonth.year : baseParts.year;
   let month = targetYearMonth ? targetYearMonth.month : baseParts.month;
   let groups = tryMonth(year, month);
+  let monthLabel = `${MONTH_FULL_NAMES[month]} ${year}`;
 
-  // If no occurrences of that weekday remain in the current month (e.g. Dec 26 asking for Thursdays), automatically roll to next month!
-  if (groups.length === 0 && !targetYearMonth) {
-    month = (baseParts.month + 1) % 12;
-    year = baseParts.month === 11 ? baseParts.year + 1 : baseParts.year;
-    groups = tryMonth(year, month);
+  if (!targetYearMonth && groups.length < 2) {
+    const nextMonth = (baseParts.month + 1) % 12;
+    const nextYear = baseParts.month === 11 ? baseParts.year + 1 : baseParts.year;
+    const nextGroups = tryMonth(nextYear, nextMonth);
+    if (groups.length === 0) {
+      groups = nextGroups;
+      monthLabel = `${MONTH_FULL_NAMES[nextMonth]} ${nextYear}`;
+    } else if (nextGroups.length > 0) {
+      groups = [...groups, ...nextGroups].slice(0, 5);
+      monthLabel = `${MONTH_FULL_NAMES[month]} y ${MONTH_FULL_NAMES[nextMonth]} ${nextYear}`;
+    }
   }
 
   return {
-    monthLabel: `${MONTH_FULL_NAMES[month]} ${year}`,
+    monthLabel,
     groups,
   };
 }
