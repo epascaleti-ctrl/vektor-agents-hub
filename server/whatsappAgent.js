@@ -9,6 +9,7 @@ import {
   createAutonomousBooking,
   getAvailableSlots,
   parseRequestedDateTime,
+  parseRequestedMonth,
 } from './bookingEngine.js';
 
 const VERTICAL_KEYWORDS = [
@@ -192,19 +193,31 @@ function estimateMonthlyQuoteUsd(vertical, rawVolume) {
   return Math.max(Math.round(vertical.baseMonthlyUsd * 0.6), outcomePrice);
 }
 
-function isBookingIntent(normText) {
-  return (
-    normText.includes('agend') ||
-    normText.includes('reunion') ||
-    normText.includes('llamada') ||
-    normText.includes('videollamada') ||
-    normText.includes('horario') ||
-    normText.includes('disponib') ||
-    normText.includes('coordinar') ||
-    normText.includes('coordinemos') ||
-    normText.includes('turno') ||
-    normText.includes('cita') ||
-    normText.includes('reprogram')
+function isBookingIntent(normText, requestedMonth, parsedChoice) {
+  return Boolean(
+    requestedMonth ||
+      parsedChoice?.slot ||
+      normText.includes('agend') ||
+      normText.includes('reunion') ||
+      normText.includes('llamada') ||
+      normText.includes('videollamada') ||
+      normText.includes('horario') ||
+      normText.includes('disponib') ||
+      normText.includes('coordinar') ||
+      normText.includes('coordinemos') ||
+      normText.includes('turno') ||
+      normText.includes('cita') ||
+      normText.includes('reprogram') ||
+      normText.includes('cuando tenes') ||
+      normText.includes('cuando tienes') ||
+      normText.includes('cuando podes') ||
+      normText.includes('cuando puedes') ||
+      normText.includes('que dias') ||
+      normText.includes('otro dia') ||
+      normText.includes('otro mes') ||
+      normText.includes('semana que viene') ||
+      normText.includes('proxima semana') ||
+      normText.includes('mas adelante')
   );
 }
 
@@ -260,9 +273,11 @@ async function handleAutonomousScheduling({
     };
   }
 
-  // Try parsing a slot selection (either "1"/"2"/"3" while awaiting slot, or explicit day/time like "lunes a las 11")
+  // Try parsing a slot selection, explicit date ("12 de enero a las 11"), or target month ("en enero cuando tenes")
   const parsedChoice = parseRequestedDateTime(userMessage, awaitingSlot ? offeredSlots : []);
-  const wantsToBook = isBookingIntent(norm);
+  const requestedMonth = parseRequestedMonth(userMessage);
+  const startNextWeek = norm.includes('semana que viene') || norm.includes('proxima semana');
+  const wantsToBook = isBookingIntent(norm, requestedMonth, parsedChoice);
 
   if (!wantsToBook && !(awaitingSlot && parsedChoice)) {
     return { handled: false };
@@ -276,9 +291,10 @@ async function handleAutonomousScheduling({
     liveCatalog.find((a) => a.slug === verticalSlug) ||
     CATALOG_SEED.find((a) => a.slug === verticalSlug) ||
     CATALOG_SEED[4];
-  const companyName = session.companyName || extractCompanyName(userMessage, false) || contactName || `Prospecto +${phone}`;
+  const companyName =
+    session.companyName || extractCompanyName(userMessage, false) || contactName || `Prospecto +${phone}`;
 
-  // Case 1: Prospect picked a specific slot or day/time -> book immediately!
+  // Case 1: Prospect picked a specific slot or explicit date/time -> book immediately!
   if (parsedChoice?.slot) {
     const result = await createAutonomousBooking({
       adminDb,
@@ -291,13 +307,13 @@ async function handleAutonomousScheduling({
     });
 
     if (result.conflict) {
-      const freshSlots = await getAvailableSlots(adminDb, 3);
+      const freshSlots = await getAvailableSlots(adminDb, 3, requestedMonth, startNextWeek);
       const listText = freshSlots
         .map((s, idx) => `*${idx + 1}.* ${s.label}`)
         .join('\n');
       return {
         handled: true,
-        reply: `Ese horario justo quedó ocupado. Aquí tienes los próximos horarios libres para confirmar en 1 paso:\n${listText}\n\nResponde con el número (*1*, *2* o *3*) o dime otro día y hora.`,
+        reply: `Ese horario justo quedó ocupado. Aquí tienes los próximos horarios libres para confirmar en 1 paso:\n${listText}\n\nResponde con *1*, *2* o *3* o dime otro día y hora.`,
         awaitingBookingSlot: true,
         offeredSlots: freshSlots,
         booking: null,
@@ -308,7 +324,7 @@ async function handleAutonomousScheduling({
     const b = result.booking;
     return {
       handled: true,
-      reply: `✅ *¡Reunión agendada y confirmada automáticamente!*\n• *Cuándo:* ${b.slotLabel}\n• *Tema:* ${b.verticalName} (${b.companyName})\n• *Duración:* 30 min (diagnóstico + Piloto 14 días)\n• *Agregar a tu calendario:* ${b.icsUrl}\n\nSi necesitas cambiar el horario, solo escríbeme *"reprogramar"* por este mismo chat.`,
+      reply: `✅ *¡Reunión agendada y confirmada automáticamente!*\n• *Cuándo:* ${b.slotLabel}\n• *Tema:* ${b.verticalName} (${b.companyName})\n• *Duración:* 30 min (diagnóstico + Piloto 14 días)\n• *Agregar a tu calendario:* ${b.icsUrl}\n\nSi necesitas cambiar el horario, solo escríbeme *"reprogramar"* o indícame otro mes/fecha por este mismo chat.`,
       awaitingBookingSlot: false,
       offeredSlots: [],
       booking: b,
@@ -316,13 +332,18 @@ async function handleAutonomousScheduling({
     };
   }
 
-  // Case 2: Prospect asked to schedule without choosing a time yet -> offer live available slots!
-  const slots = await getAvailableSlots(adminDb, 3);
+  // Case 2: Prospect asked for a specific month ("En enero cuando tenes?"), next week, or general availability
+  const slots = await getAvailableSlots(adminDb, 4, requestedMonth, startNextWeek);
   const slotLines = slots.map((s, idx) => `*${idx + 1}.* ${s.label}`).join('\n');
+  const scopeLabel = requestedMonth
+    ? `en *${requestedMonth.label}*`
+    : startNextWeek
+      ? 'para la *próxima semana*'
+      : 'próximos';
 
   return {
     handled: true,
-    reply: `¡Perfecto! Te agendo directo sin esperar. Tengo estos *horarios libres* para una reunión de diagnóstico (30 min):\n${slotLines}\n\nResponde con *1*, *2* o *3* (o dime otro día y hora, ej. *"martes a las 16"*) y te envío la confirmación con invitación de calendario al instante.`,
+    reply: `¡Perfecto! Estos son los *horarios libres ${scopeLabel}* para una reunión de diagnóstico (30 min):\n${slotLines}\n\nResponde con *1*, *2*, *3* o *4* (o dime una fecha exacta, ej. *"15 de enero a las 11"*) y te confirmo la invitación de calendario al instante.`,
     awaitingBookingSlot: true,
     offeredSlots: slots,
     booking: null,
@@ -466,7 +487,7 @@ function generateDeterministicReply(userMessage, session, liveCatalog) {
       ? `\nIncluye: ${vertical.deliverables[0]}.`
       : '';
     return {
-      reply: `Excelente elección: *${vertical.name}*\n• Esquema: ${vertical.pricingLabel}\n• Tarifa actual: desde *$${vertical.baseMonthlyUsd} USD/mes* (ROI promedio ${vertical.avgRoiMultiplier}x · despliegue ${vertical.implementationWeeks} sem.)${firstDeliverable}\n\nPara prepararte un estimado exacto, cuéntame: ¿cuál es el nombre de tu empresa y qué volumen mensual manejan? *(O escribe *"agendar"* si prefieres reservar directo.)*`,
+      reply: `Excelente elección: *${vertical.name}*\n• Esquema: ${vertical.pricingLabel}\n• Tarifa actual: desde *$${vertical.baseMonthlyUsd} USD/mes* (ROI promedio ${vertical.avgRoiMultiplier}x · despliegue ${vertical.implementationWeeks} sem.)${firstDeliverable}\n\nPara prepararte un estimado exacto, cuéntame: ¿cuál es el nombre de tu empresa y qué volumen mensual manejan? (O escribe *"agendar"* si prefieres reservar directo.)`,
       verticalSlug: vertical.slug,
       companyName: null,
       monthlyVolume: detectedVolume,
