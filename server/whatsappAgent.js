@@ -403,7 +403,7 @@ async function generateGeminiReply(userMessage, session, liveCatalog) {
   const systemPrompt = buildFullSystemPrompt(liveCatalog, session);
 
   const historyText = (session.history || [])
-    .slice(-8)
+    .slice(-10)
     .map((m) => `${m.role === 'user' ? 'Cliente' : 'Agente'}: ${m.text}`)
     .join('\n');
 
@@ -424,21 +424,30 @@ async function generateGeminiReply(userMessage, session, liveCatalog) {
         },
       ],
       generationConfig: {
-        temperature: 0.3,
-        maxOutputTokens: 520,
+        temperature: 0.4,
+        maxOutputTokens: 900,
         responseMimeType: 'application/json',
+        thinkingConfig: { thinkingBudget: 0 },
       },
     }),
   });
 
   if (!res.ok) {
-    throw new Error(`Gemini HTTP ${res.status}`);
+    const errText = await res.text().catch(() => '');
+    throw new Error(`Gemini HTTP ${res.status}: ${errText.slice(0, 200)}`);
   }
   const data = await res.json();
-  const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+  const rawText = (data?.candidates?.[0]?.content?.parts?.[0]?.text || '')
+    .trim()
+    .replace(/^```json\s*/i, '')
+    .replace(/^```\s*/i, '')
+    .replace(/\s*```$/i, '');
   const parsed = JSON.parse(rawText);
-  if (!parsed || typeof parsed.reply !== 'string') {
+  if (!parsed || typeof parsed.reply !== 'string' || !parsed.reply.trim()) {
     return null;
+  }
+  if (parsed.companyName && NON_COMPANY_STARTERS.has(normalizeText(parsed.companyName))) {
+    parsed.companyName = null;
   }
   return parsed;
 }

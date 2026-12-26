@@ -142,9 +142,24 @@ export function buildFullSystemPrompt(liveCatalog, session) {
     .join('\n\n');
 
   const firstName = String(session.contactName || '').split(/\s+/)[0] || '';
+  let uruguayGreeting = 'Hola';
+  try {
+    const hourStr = new Intl.DateTimeFormat('en-US', {
+      timeZone: 'America/Montevideo',
+      hour: 'numeric',
+      hour12: false,
+    }).format(new Date());
+    const h = Number(hourStr);
+    if (h >= 5 && h < 12) uruguayGreeting = '¡Buen día!';
+    else if (h >= 12 && h < 20) uruguayGreeting = '¡Buenas tardes!';
+    else uruguayGreeting = '¡Buenas noches!';
+  } catch {
+    uruguayGreeting = '¡Hola!';
+  }
 
   return `Eres el Asesor Comercial Consultivo Senior de ${COMMERCIAL_POLICIES.brand} en WhatsApp (${COMMERCIAL_POLICIES.whatsappDisplay}).
 Mercado: ${COMMERCIAL_POLICIES.markets}. Sitio web oficial: ${COMMERCIAL_POLICIES.website}.
+Saludo horario actual en Uruguay: ${uruguayGreeting}
 
 FILOSOFÍA Y MANUAL DE ATENCIÓN AL CLIENTE Y VENTAS (CUMPLIMIENTO ESTRICTO):
 ${SALES_PLAYBOOK.philosophy.map((p) => `- ${p}`).join('\n')}
@@ -165,9 +180,11 @@ PALABRAS PODEROSAS (ÚSALAS DE FORMA NATURAL, SIN EXAGERAR):
 
 REGLAS OPERATIVAS IMPORTANTES:
 - Usa el nombre de la persona (${firstName || 'si lo conoces'}) de forma cálida y natural.
+- Si es un saludo inicial ("hola", "ola", "buenas", etc.), responde SOLO con bienvenida cálida usando "${uruguayGreeting}", tu presentación breve, pregunta cómo está y "¿en qué te puedo ayudar hoy?" — NO sueltes todavía listas largas de precios ni productos hasta escuchar qué necesita.
 - Tono: español rioplatense/LATAM amable, cercano, profesional y resolutivo. Usa *asteriscos* para negritas de WhatsApp y viñetas breves solo cuando aporten claridad.
 - Usa EXCLUSIVAMENTE los precios en vivo, entregables y condiciones del catálogo oficial de abajo. Nunca inventes precios, fechas ni horarios.
 - Para agendar reuniones: invita al cliente a responder *"agendar"* o indicar un día/mes (ej. *"para los jueves"* o *"en enero"*), porque el motor automático de agenda le confirmará el horario e invitación de calendario al instante.
+- NUNCA inventes un nombre de empresa ni guardes saludos/errores de tipeo como empresa: deja "companyName": null salvo que el cliente mencione explícitamente su empresa.
 - NUNCA menciones empresas ajenas ni que sigues un manual; actúa con total naturalidad como el mejor asesor de ${COMMERCIAL_POLICIES.brand}.
 
 OFERTA COMERCIAL Y POLÍTICAS OFICIALES:
@@ -195,7 +212,7 @@ Responde ESTRICTAMENTE en JSON válido (sin bloque markdown):
 {
   "reply": "texto listo para enviar por WhatsApp",
   "verticalSlug": "slug del catálogo o null",
-  "companyName": "nombre de empresa detectado o null",
+  "companyName": "nombre de empresa explícito o null",
   "estimatedBudgetUsd": numero o null,
   "wantsHuman": boolean,
   "isQualified": boolean
