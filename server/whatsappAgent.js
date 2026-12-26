@@ -4,6 +4,12 @@ import {
   buildFullSystemPrompt,
   matchFaqOrObjection,
 } from './salesKnowledgeBase.js';
+import {
+  cancelPhoneBookings,
+  createAutonomousBooking,
+  getAvailableSlots,
+  parseRequestedDateTime,
+} from './bookingEngine.js';
 
 const VERTICAL_KEYWORDS = [
   {
@@ -54,6 +60,8 @@ const NON_COMPANY_STARTERS = new Set([
   'cómo', 'cual', 'cuál', 'que', 'qué', 'tengo', 'unos', 'aprox', 'mas',
   'más', 'menos', 'pero', 'para', 'por', 'con', 'sin', 'me', 'mi', 'nos',
   'estoy', 'estamos', 'busco', 'precio', 'costo', 'piloto', 'catalogo',
+  'agendar', 'agendame', 'agenda', 'reunion', 'llamada', 'lunes', 'martes',
+  'miercoles', 'jueves', 'viernes', 'sabado', 'domingo', 'manana', 'hoy',
 ]);
 
 let cachedCatalog = null;
@@ -118,9 +126,10 @@ function extractCompanyName(text, askedForCompany = false) {
     }
   }
 
-  // If the agent just asked for the company name, capture a leading proper noun (e.g., "Guata no tengo el volumen...")
   if (askedForCompany) {
-    const leadMatch = raw.match(/^([A-ZÁÉÍÓÚÑ][A-Za-zÁÉÍÓÚÑáéíóúñ0-9&.\-]{2,30})(?:\s+([A-ZÁÉÍÓÚÑ][A-Za-zÁÉÍÓÚÑáéíóúñ0-9&.\-]{1,25}))?/);
+    const leadMatch = raw.match(
+      /^([A-ZÁÉÍÓÚÑ][A-Za-zÁÉÍÓÚÑáéíóúñ0-9&.\-]{2,30})(?:\s+([A-ZÁÉÍÓÚÑ][A-Za-zÁÉÍÓÚÑáéíóúñ0-9&.\-]{1,25}))?/
+    );
     if (leadMatch) {
       const firstWord = leadMatch[1];
       if (!NON_COMPANY_STARTERS.has(normalizeText(firstWord))) {
@@ -153,7 +162,14 @@ function extractMonthlyVolume(text) {
     if (Number.isFinite(n) && n > 0) return n;
   }
   const fallback = norm.match(/\b(\d{2,5})\b/);
-  if (fallback && (norm.includes('mes') || norm.includes('volum') || norm.includes('cantid') || norm.includes('cuanto') || norm.includes('cost'))) {
+  if (
+    fallback &&
+    (norm.includes('mes') ||
+      norm.includes('volum') ||
+      norm.includes('cantid') ||
+      norm.includes('cuanto') ||
+      norm.includes('cost'))
+  ) {
     const n = Number(fallback[1]);
     if (Number.isFinite(n) && n > 0) return n;
   }
@@ -170,11 +186,35 @@ function estimateMonthlyQuoteUsd(vertical, rawVolume) {
   } else if (metricLower.includes('cientos')) {
     scaledUnits = Math.max(1, rawVolume / 100);
   }
-  // Outcome-based tier estimate matching RoiCalculator formula
   const outcomePrice = Math.round(
     vertical.baseMonthlyUsd * 0.55 + scaledUnits * vertical.unitPriceUsd * 0.85
   );
   return Math.max(Math.round(vertical.baseMonthlyUsd * 0.6), outcomePrice);
+}
+
+function isBookingIntent(normText) {
+  return (
+    normText.includes('agend') ||
+    normText.includes('reunion') ||
+    normText.includes('llamada') ||
+    normText.includes('videollamada') ||
+    normText.includes('horario') ||
+    normText.includes('disponib') ||
+    normText.includes('coordinar') ||
+    normText.includes('coordinemos') ||
+    normText.includes('turno') ||
+    normText.includes('cita') ||
+    normText.includes('reprogram')
+  );
+}
+
+function isCancelBookingIntent(normText) {
+  return (
+    normText.includes('cancelar reunion') ||
+    normText.includes('cancelar cita') ||
+    normText.includes('cancelar llamada') ||
+    (normText.includes('cancelar') && normText.includes('agenda'))
+  );
 }
 
 export function verifyMetaSignature(rawBodyBuffer, signatureHeader, appSecret) {
@@ -190,6 +230,101 @@ export function verifyMetaSignature(rawBodyBuffer, signatureHeader, appSecret) {
   const b = Buffer.from(expected, 'utf8');
   if (a.length !== b.length) return false;
   return crypto.timingSafeEqual(a, b);
+}
+
+async function handleAutonomousScheduling({
+  adminDb,
+  phone,
+  contactName,
+  userMessage,
+  session,
+  liveCatalog,
+}) {
+  const norm = normalizeText(userMessage);
+  const awaitingSlot = Boolean(session.awaitingBookingSlot);
+  const offeredSlots = Array.isArray(session.offeredSlots) ? session.offeredSlots : [];
+
+  // Cancel booking request
+  if (isCancelBookingIntent(norm)) {
+    const count = await cancelPhoneBookings(adminDb, phone);
+    return {
+      handled: true,
+      reply:
+        count > 0
+          ? `Listo, cancelé tu reunión anterior y liberé el horario. Cuando quieras volver a agendar, solo escríbeme *"agendar"* y te muestro horarios libres.`
+          : `No encontré ninguna reunión activa pendiente para cancelar. Si deseas agendar una nueva, dime *"agendar"* y te muestro horarios disponibles.`,
+      awaitingBookingSlot: false,
+      offeredSlots: [],
+      booking: null,
+      isQualified: true,
+    };
+  }
+
+  // Try parsing a slot selection (either "1"/"2"/"3" while awaiting slot, or explicit day/time like "lunes a las 11")
+  const parsedChoice = parseRequestedDateTime(userMessage, awaitingSlot ? offeredSlots : []);
+  const wantsToBook = isBookingIntent(norm);
+
+  if (!wantsToBook && !(awaitingSlot && parsedChoice)) {
+    return { handled: false };
+  }
+
+  const verticalSlug = session.verticalSlug || detectVerticalSlug(userMessage) || 'ventas-atencion-cliente';
+  const vertical =
+    liveCatalog.find((a) => a.slug === verticalSlug) ||
+    CATALOG_SEED.find((a) => a.slug === verticalSlug) ||
+    CATALOG_SEED[4];
+  const companyName = session.companyName || extractCompanyName(userMessage, false) || contactName || `Prospecto +${phone}`;
+
+  // Case 1: Prospect picked a specific slot or day/time -> book immediately!
+  if (parsedChoice?.slot) {
+    const result = await createAutonomousBooking({
+      adminDb,
+      phone,
+      contactName,
+      companyName,
+      verticalName: vertical.name,
+      verticalSlug: vertical.slug,
+      slot: parsedChoice.slot,
+    });
+
+    if (result.conflict) {
+      const freshSlots = await getAvailableSlots(adminDb, 3);
+      const listText = freshSlots
+        .map((s, idx) => `*${idx + 1}.* ${s.label}`)
+        .join('\n');
+      return {
+        handled: true,
+        reply: `Ese horario justo quedó ocupado. Aquí tienes los próximos horarios libres para confirmar en 1 paso:\n${listText}\n\nResponde con el número (*1*, *2* o *3*) o dime otro día y hora.`,
+        awaitingBookingSlot: true,
+        offeredSlots: freshSlots,
+        booking: null,
+        isQualified: true,
+      };
+    }
+
+    const b = result.booking;
+    return {
+      handled: true,
+      reply: `✅ *¡Reunión agendada y confirmada automáticamente!*\n• *Cuándo:* ${b.slotLabel}\n• *Tema:* ${b.verticalName} (${b.companyName})\n• *Duración:* 30 min (diagnóstico + Piloto 14 días)\n• *Agregar a tu calendario:* ${b.icsUrl}\n\nSi necesitas cambiar el horario, solo escríbeme *"reprogramar"* por este mismo chat.`,
+      awaitingBookingSlot: false,
+      offeredSlots: [],
+      booking: b,
+      isQualified: true,
+    };
+  }
+
+  // Case 2: Prospect asked to schedule without choosing a time yet -> offer live available slots!
+  const slots = await getAvailableSlots(adminDb, 3);
+  const slotLines = slots.map((s, idx) => `*${idx + 1}.* ${s.label}`).join('\n');
+
+  return {
+    handled: true,
+    reply: `¡Perfecto! Te agendo directo sin esperar. Tengo estos *horarios libres* para una reunión de diagnóstico (30 min):\n${slotLines}\n\nResponde con *1*, *2* o *3* (o dime otro día y hora, ej. *"martes a las 16"*) y te envío la confirmación con invitación de calendario al instante.`,
+    awaitingBookingSlot: true,
+    offeredSlots: slots,
+    booking: null,
+    isQualified: true,
+  };
 }
 
 async function generateGeminiReply(userMessage, session, liveCatalog) {
@@ -241,9 +376,8 @@ async function generateGeminiReply(userMessage, session, liveCatalog) {
 
 function generateDeterministicReply(userMessage, session, liveCatalog) {
   const norm = normalizeText(userMessage);
-  const lastAgentText = [...(session.history || [])]
-    .reverse()
-    .find((m) => m.role === 'agent')?.text || '';
+  const lastAgentText =
+    [...(session.history || [])].reverse().find((m) => m.role === 'agent')?.text || '';
   const askedForCompany = normalizeText(lastAgentText).includes('nombre de tu empresa');
 
   const detectedSlug = detectVerticalSlug(userMessage) || session.verticalSlug || null;
@@ -263,16 +397,13 @@ function generateDeterministicReply(userMessage, session, liveCatalog) {
   const wantsHuman =
     norm.includes('humano') ||
     norm.includes('persona') ||
-    norm.includes('llamada') ||
-    norm.includes('reunion') ||
-    norm.includes('agendar');
+    norm.includes('asesor');
 
   const activeCatalog = liveCatalog.filter((a) => a.status !== 'paused');
   const vertical = detectedSlug
     ? liveCatalog.find((a) => a.slug === detectedSlug) || null
     : null;
 
-  // 1. Check full sales knowledge base (objections, deliverables, partners, discounts, pilot, privacy, ERP, full list)
   const faqMatch = matchFaqOrObjection(norm, vertical, liveCatalog);
   if (faqMatch) {
     return {
@@ -286,11 +417,10 @@ function generateDeterministicReply(userMessage, session, liveCatalog) {
     };
   }
 
-  // 2. Human handoff / scheduling
   if (wantsHuman) {
     const refName = vertical ? vertical.name : 'agentes de IA a medida';
     return {
-      reply: `Perfecto. Dejé tu solicitud marcada como prioritaria para *${refName}*${detectedCompany ? ` (${detectedCompany})` : ''}. Un especialista de Vektor Agents te escribirá por este mismo chat para coordinar 15 minutos y revisar un *Piloto Acotado de 14 días* ($1,500–$2,500 USD). Mientras tanto puedes simular tu ahorro exacto en https://vektor-agents.cloud.run`,
+      reply: `¡Sin problema! Dejé marcado tu contacto para *${refName}*${detectedCompany ? ` (${detectedCompany})` : ''}. Si prefieres dejar ya bloqueado un horario en automático sin esperar, respóndeme *"agendar"* y te muestro los próximos espacios libres.`,
       verticalSlug: detectedSlug,
       companyName: detectedCompany,
       monthlyVolume: detectedVolume,
@@ -300,13 +430,12 @@ function generateDeterministicReply(userMessage, session, liveCatalog) {
     };
   }
 
-  // 3. Vertical selected + user gave volume OR asked how much it costs (NEVER repeat intro!)
   if (vertical && (detectedVolume || asksCost)) {
     const estimatedOutcome = estimateMonthlyQuoteUsd(vertical, detectedVolume || 50);
     const volText = detectedVolume ? `para *~${detectedVolume} operaciones/mes*` : 'para un volumen inicial';
     const companyLabel = detectedCompany ? ` para *${detectedCompany}*` : '';
     return {
-      reply: `Con gusto, aquí tienes el estimado${companyLabel} en *${vertical.name}* (${volText}):\n• *Modalidad por resultado:* desde *$${estimatedOutcome} USD/mes* (cuota fija reducida + pago por resultado verificado).\n• *Suscripción estándar:* desde *$${vertical.baseMonthlyUsd} USD/mes*.\n• *Piloto Acotado de 14 días:* *$1,500 USD* pago único para validar el ROI antes de pasar a mensualidad.\n\n¿Te gustaría arrancar con el Piloto de 14 días o coordinamos una llamada breve de 15 min?`,
+      reply: `Con gusto, aquí tienes el estimado${companyLabel} en *${vertical.name}* (${volText}):\n• *Modalidad por resultado:* desde *$${estimatedOutcome} USD/mes*.\n• *Suscripción estándar:* desde *$${vertical.baseMonthlyUsd} USD/mes*.\n• *Piloto Acotado de 14 días:* *$1,500 USD* pago único para validar ROI.\n\nSi quieres reservar tu diagnóstico automático ahora mismo, respóndeme *"agendar"* y eliges el horario directo aquí.`,
       verticalSlug: vertical.slug,
       companyName: detectedCompany,
       monthlyVolume: detectedVolume,
@@ -316,11 +445,10 @@ function generateDeterministicReply(userMessage, session, liveCatalog) {
     };
   }
 
-  // 4. Vertical selected + company known
   if (vertical && detectedCompany) {
     const budget = detectedBudget || vertical.baseMonthlyUsd;
     return {
-      reply: `¡Gracias! Ya registré a *${detectedCompany}* para *${vertical.name}* (inversión estimada desde *$${budget} USD/mes*, despliegue en ${vertical.implementationWeeks} semanas).\n\n¿Prefieres arrancar con un *Piloto Acotado de 14 días* ($1,500–$2,500 USD) o coordinamos una llamada rápida de 15 min? También puedes simular tu ahorro en https://vektor-agents.cloud.run`,
+      reply: `¡Gracias! Ya registré a *${detectedCompany}* para *${vertical.name}* (desde *$${budget} USD/mes*, despliegue en ${vertical.implementationWeeks} semanas).\n\n¿Quieres que te *agende directo* una reunión de diagnóstico aquí mismo? Solo responde *"agendar"* y te muestro horarios libres al instante.`,
       verticalSlug: vertical.slug,
       companyName: detectedCompany,
       monthlyVolume: detectedVolume,
@@ -330,13 +458,12 @@ function generateDeterministicReply(userMessage, session, liveCatalog) {
     };
   }
 
-  // 5. Vertical selected for the first time (only ask for company/volume once)
   if (vertical && !askedForCompany) {
     const firstDeliverable = vertical.deliverables?.[0]
       ? `\nIncluye: ${vertical.deliverables[0]}.`
       : '';
     return {
-      reply: `Excelente elección: *${vertical.name}*\n• Esquema: ${vertical.pricingLabel}\n• Tarifa actual: desde *$${vertical.baseMonthlyUsd} USD/mes* (ROI promedio ${vertical.avgRoiMultiplier}x · despliegue ${vertical.implementationWeeks} sem.)${firstDeliverable}\n\nPara prepararte un estimado exacto o un Piloto de 14 días, cuéntame: ¿cuál es el nombre de tu empresa y qué volumen mensual manejan?`,
+      reply: `Excelente elección: *${vertical.name}*\n• Esquema: ${vertical.pricingLabel}\n• Tarifa actual: desde *$${vertical.baseMonthlyUsd} USD/mes* (ROI promedio ${vertical.avgRoiMultiplier}x · despliegue ${vertical.implementationWeeks} sem.)${firstDeliverable}\n\nPara prepararte un estimado exacto, cuéntame: ¿cuál es el nombre de tu empresa y qué volumen mensual manejan? *(O escribe *"agendar"* si prefieres reservar directo.)*`,
       verticalSlug: vertical.slug,
       companyName: null,
       monthlyVolume: detectedVolume,
@@ -346,13 +473,12 @@ function generateDeterministicReply(userMessage, session, liveCatalog) {
     };
   }
 
-  // 6. General pricing question without vertical chosen yet
   if (asksCost) {
     const v7 = activeCatalog.find((a) => a.slug === 'automatizacion-contable-financiera');
     const v5 = activeCatalog.find((a) => a.slug === 'ventas-atencion-cliente');
     const v2 = activeCatalog.find((a) => a.slug === 'gestion-publicidad-digital');
     return {
-      reply: `En *Vektor Agents* atamos el precio a resultados medibles (pilotos de 14 días desde $1,500 USD y planes mensuales desde $890 USD):\n• *#07* Auditor de Facturas y Duplicados (desde $${v7?.baseMonthlyUsd ?? 1350}/mes)\n• *#05* Ventas B2B y Soporte WhatsApp (desde $${v5?.baseMonthlyUsd ?? 1100}/mes)\n• *#02* Publicidad Digital Autónoma (desde $${v2?.baseMonthlyUsd ?? 1450}/mes)\n• Descuentos multi-agente del *10% al 18%*.\n\n¿Cuál de estas áreas te gustaría automatizar primero?`,
+      reply: `En *Vektor Agents* atamos el precio a resultados medibles (pilotos de 14 días desde $1,500 USD y planes mensuales desde $890 USD):\n• *#07* Auditor de Facturas y Duplicados (desde $${v7?.baseMonthlyUsd ?? 1350}/mes)\n• *#05* Ventas B2B y Soporte WhatsApp (desde $${v5?.baseMonthlyUsd ?? 1100}/mes)\n• *#02* Publicidad Digital Autónoma (desde $${v2?.baseMonthlyUsd ?? 1450}/mes)\n• Descuentos multi-agente del *10% al 18%*.\n\n¿Cuál te interesa o prefieres escribir *"agendar"* para reservar un diagnóstico directo?`,
       verticalSlug: null,
       companyName: detectedCompany,
       monthlyVolume: detectedVolume,
@@ -362,11 +488,10 @@ function generateDeterministicReply(userMessage, session, liveCatalog) {
     };
   }
 
-  // 7. Follow-up if already in a vertical conversation without matching above
   if (vertical) {
     const est = estimateMonthlyQuoteUsd(vertical, detectedVolume);
     return {
-      reply: `Anotado sobre *${vertical.name}*. Con los datos actuales te podemos proponer un *Piloto Acotado de 14 días* ($1,500 USD) o plan mensual por resultado desde *$${est} USD/mes*.\n\n¿Quieres que un especialista te escriba para agendar 15 minutos, o prefieres ver la Calculadora de ROI en https://vektor-agents.cloud.run?`,
+      reply: `Anotado sobre *${vertical.name}*. Con los datos actuales podemos avanzar con un *Piloto Acotado de 14 días* ($1,500 USD) o plan mensual por resultado desde *$${est} USD/mes*.\n\nResponde *"agendar"* y te confirmo el horario en automático aquí mismo.`,
       verticalSlug: vertical.slug,
       companyName: detectedCompany,
       monthlyVolume: detectedVolume,
@@ -377,7 +502,7 @@ function generateDeterministicReply(userMessage, session, liveCatalog) {
   }
 
   return {
-    reply: `¡Hola! Soy el asistente comercial de *Vektor Agents* (https://vektor-agents.cloud.run).\n\nImplementamos *${activeCatalog.length} verticales de agentes de IA* con precios ligados a resultados. Cuéntame qué quieres resolver primero:\n• *#07* Detectar facturas duplicadas y errores de IVA (auditor gratis en la web)\n• *#05* Calificar leads y atender ventas/soporte 24/7\n• *#02* Optimizar campañas de publicidad digital\n• Escribe *catalogo* para ver las 10 verticales, *piloto* o *partner* para alianzas.`,
+    reply: `¡Hola! Soy el asistente autónomo de *Vektor Agents* (https://vektor-agents.cloud.run).\n\nImplementamos *${activeCatalog.length} verticales de agentes de IA* con precios ligados a resultados. Cuéntame qué quieres resolver primero:\n• *#07* Detectar facturas duplicadas y errores de IVA (auditor gratis en la web)\n• *#05* Calificar leads y atender ventas/soporte 24/7\n• *#02* Optimizar campañas de publicidad digital\n• Escribe *catalogo* para ver las 10 verticales, *piloto* o *agendar* para reservar reunión directa.`,
     verticalSlug: null,
     companyName: detectedCompany,
     monthlyVolume: detectedVolume,
@@ -405,6 +530,9 @@ export async function processWhatsAppIncoming({
     companyName: null,
     monthlyVolume: null,
     estimatedBudgetUsd: null,
+    awaitingBookingSlot: false,
+    offeredSlots: [],
+    lastBookingId: null,
     turns: 0,
     history: [],
   };
@@ -421,16 +549,48 @@ export async function processWhatsAppIncoming({
     }
   }
 
+  // 1. Autonomous Scheduling Engine takes priority whenever booking/rescheduling/picking a slot!
   let decision = null;
   let engine = 'knowledge-rules';
-  try {
-    decision = await generateGeminiReply(text, session, liveCatalog);
-    if (decision) engine = 'gemini-2.5-flash';
-  } catch (err) {
-    console.warn('[WhatsApp Agent] Gemini fallback to sales knowledge engine:', err.message);
-  }
-  if (!decision) {
-    decision = generateDeterministicReply(text, session, liveCatalog);
+  let confirmedBooking = null;
+  let nextAwaitingSlot = Boolean(session.awaitingBookingSlot);
+  let nextOfferedSlots = Array.isArray(session.offeredSlots) ? session.offeredSlots : [];
+
+  const bookingOutcome = await handleAutonomousScheduling({
+    adminDb,
+    phone: cleanPhone,
+    contactName: contactName || session.contactName,
+    userMessage: text,
+    session,
+    liveCatalog,
+  });
+
+  if (bookingOutcome.handled) {
+    engine = 'autonomous-booking';
+    confirmedBooking = bookingOutcome.booking || null;
+    nextAwaitingSlot = Boolean(bookingOutcome.awaitingBookingSlot);
+    nextOfferedSlots = bookingOutcome.offeredSlots || [];
+    decision = {
+      reply: bookingOutcome.reply,
+      verticalSlug: session.verticalSlug || detectVerticalSlug(text) || null,
+      companyName: session.companyName || null,
+      monthlyVolume: session.monthlyVolume || null,
+      estimatedBudgetUsd: session.estimatedBudgetUsd || null,
+      wantsHuman: false,
+      isQualified: true,
+    };
+  } else {
+    nextAwaitingSlot = false;
+    nextOfferedSlots = [];
+    try {
+      decision = await generateGeminiReply(text, session, liveCatalog);
+      if (decision) engine = 'gemini-2.5-flash';
+    } catch (err) {
+      console.warn('[WhatsApp Agent] Gemini fallback to sales knowledge engine:', err.message);
+    }
+    if (!decision) {
+      decision = generateDeterministicReply(text, session, liveCatalog);
+    }
   }
 
   const nextVertical = decision.verticalSlug || session.verticalSlug || 'ventas-atencion-cliente';
@@ -456,6 +616,9 @@ export async function processWhatsAppIncoming({
     estimatedBudgetUsd: nextBudget,
     isQualified: Boolean(decision.isQualified || session.isQualified),
     wantsHuman: Boolean(decision.wantsHuman || session.wantsHuman),
+    awaitingBookingSlot: nextAwaitingSlot,
+    offeredSlots: nextOfferedSlots,
+    lastBookingId: confirmedBooking ? confirmedBooking.id : session.lastBookingId || null,
     turns: (session.turns || 0) + 1,
     history: updatedHistory,
     updatedAt: now,
@@ -470,7 +633,11 @@ export async function processWhatsAppIncoming({
   }
 
   let crmProposalId = null;
-  if (persistToCrm && adminDb && (decision.isQualified || decision.verticalSlug || nextSession.turns >= 2)) {
+  if (
+    persistToCrm &&
+    adminDb &&
+    (confirmedBooking || decision.isQualified || decision.verticalSlug || nextSession.turns >= 2)
+  ) {
     const proposalDocId = `wa_${cleanPhone}`;
     const propRef = adminDb.collection('proposals').doc(proposalDocId);
     try {
@@ -481,12 +648,25 @@ export async function processWhatsAppIncoming({
         .join(' | ')
         .slice(0, 1900);
 
-      const status =
-        existingProp.exists && existingProp.data()?.status && existingProp.data().status !== 'nuevo'
+      const status = confirmedBooking
+        ? 'negociacion'
+        : existingProp.exists && existingProp.data()?.status && existingProp.data().status !== 'nuevo'
           ? existingProp.data().status
           : decision.isQualified || decision.wantsHuman
             ? 'calificado'
             : 'nuevo';
+
+      const baseAdminNote =
+        existingProp.exists && existingProp.data()?.adminNotes
+          ? existingProp.data().adminNotes
+          : `Captado automáticamente por Agente WhatsApp (${engine}). Tel: +${cleanPhone}`;
+
+      const adminNotes = confirmedBooking
+        ? `📅 Reunión confirmada: ${confirmedBooking.slotLabel} | Calendario: ${confirmedBooking.icsUrl} | ${baseAdminNote}`.slice(
+            0,
+            2000
+          )
+        : baseAdminNote;
 
       await propRef.set(
         {
@@ -502,10 +682,7 @@ export async function processWhatsAppIncoming({
           projectedSavingsUsd: Math.round(nextBudget * 3.1),
           notes: `Canal WhatsApp (+${cleanPhone}): ${summaryNotes}`.slice(0, 2000),
           status,
-          adminNotes:
-            existingProp.exists && existingProp.data()?.adminNotes
-              ? existingProp.data().adminNotes
-              : `Captado automáticamente por Agente WhatsApp (${engine}). Tel: +${cleanPhone}`,
+          adminNotes,
           createdAt: existingProp.exists ? existingProp.data().createdAt : now,
           updatedAt: now,
         },
@@ -526,6 +703,7 @@ export async function processWhatsAppIncoming({
     estimatedBudgetUsd: nextBudget,
     isQualified: nextSession.isQualified,
     wantsHuman: nextSession.wantsHuman,
+    booking: confirmedBooking,
     crmProposalId,
   };
 }
@@ -573,6 +751,7 @@ export function getWhatsAppConfigStatus() {
     geminiConfigured: Boolean(process.env.GEMINI_API_KEY),
     knowledgeBaseLoaded: true,
     liveCatalogSync: true,
+    autonomousBookingEnabled: true,
     readyForMetaLive: Boolean(
       process.env.WHATSAPP_VERIFY_TOKEN &&
         process.env.WHATSAPP_ACCESS_TOKEN &&

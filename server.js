@@ -12,6 +12,7 @@ import {
   sendWhatsAppMessage,
   verifyMetaSignature,
 } from './server/whatsappAgent.js';
+import { buildIcsContent } from './server/bookingEngine.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -211,6 +212,74 @@ app.post('/api/whatsapp/simulate', async (req, res) => {
       persistToCrm,
     });
     res.json(outcome);
+  } catch (err) {
+    res.status(err.status || 500).json({ error: err.message });
+  }
+});
+
+// Downloadable .ics calendar invite for autonomous bookings (protected by unguessable per-booking token)
+app.get('/api/bookings/:id/:token.ics', async (req, res) => {
+  try {
+    if (!adminDb) return res.status(503).send('Agenda no disponible.');
+    const snap = await adminDb.collection('bookings').doc(req.params.id).get();
+    if (!snap.exists) return res.status(404).send('Reunión no encontrada.');
+    const booking = snap.data();
+    if (!booking?.icsToken || booking.icsToken !== req.params.token) {
+      return res.status(403).send('Enlace inválido.');
+    }
+    res.setHeader('Content-Type', 'text/calendar; charset=utf-8');
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="vektor-agents-${booking.id}.ics"`
+    );
+    res.send(buildIcsContent(booking));
+  } catch (err) {
+    res.status(500).send(err.message || 'Error al generar invitación.');
+  }
+});
+
+// Admin-only autonomous bookings list & status management
+app.get('/api/admin/bookings', async (req, res) => {
+  try {
+    await verifyAdminRequest(req);
+    const snap = await adminDb
+      .collection('bookings')
+      .orderBy('createdAt', 'desc')
+      .limit(50)
+      .get();
+    const bookings = snap.docs.map((d) => {
+      const data = d.data();
+      return {
+        id: d.id,
+        phone: data.phone,
+        contactName: data.contactName,
+        companyName: data.companyName,
+        verticalName: data.verticalName,
+        slotLabel: data.slotLabel,
+        status: data.status,
+        icsUrl: data.icsUrl,
+        googleCalendarUrl: data.googleCalendarUrl,
+        createdAt: data.createdAt,
+      };
+    });
+    res.json({ bookings });
+  } catch (err) {
+    res.status(err.status || 500).json({ error: err.message });
+  }
+});
+
+app.patch('/api/admin/bookings/:id', async (req, res) => {
+  try {
+    await verifyAdminRequest(req);
+    const nextStatus = String(req.body?.status || '').trim();
+    if (!['confirmada', 'completada', 'cancelada'].includes(nextStatus)) {
+      return res.status(400).json({ error: 'Estado inválido.' });
+    }
+    await adminDb.collection('bookings').doc(req.params.id).update({
+      status: nextStatus,
+      updatedAt: new Date().toISOString(),
+    });
+    res.json({ ok: true });
   } catch (err) {
     res.status(err.status || 500).json({ error: err.message });
   }

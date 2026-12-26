@@ -34,18 +34,33 @@ interface ChatTurn {
   meta?: string;
 }
 
+interface BookingRecord {
+  id: string;
+  phone: string;
+  contactName: string;
+  companyName: string;
+  verticalName: string;
+  slotLabel: string;
+  status: string;
+  icsUrl: string;
+  googleCalendarUrl: string;
+  createdAt: string;
+}
+
 interface WhatsAppAgentConsoleProps {
   user: User;
 }
 
 const QUICK_PROMPTS = [
-  'Hola, quiero saber precios de agentes IA',
   'Me interesa #07 para detectar facturas duplicadas e IVA',
-  'Somos Distribuidora del Plata y queremos coordinar un piloto de 14 días',
+  'Quiero agendar una reunión',
+  '1',
+  'Lunes a las 15',
 ];
 
 export function WhatsAppAgentConsole({ user }: WhatsAppAgentConsoleProps) {
   const [status, setStatus] = useState<WhatsAppStatus | null>(null);
+  const [bookings, setBookings] = useState<BookingRecord[]>([]);
   const [loadingStatus, setLoadingStatus] = useState(true);
   const [copied, setCopied] = useState(false);
 
@@ -58,7 +73,7 @@ export function WhatsAppAgentConsole({ user }: WhatsAppAgentConsoleProps) {
   const [messages, setMessages] = useState<ChatTurn[]>([
     {
       role: 'agent',
-      text: 'Simulador listo. Escribe como si fueras un prospecto escribiendo a +598 97 973 221 para probar la calificación automática y el registro en tu CRM.',
+      text: 'Simulador listo. Prueba escribir "quiero agendar" y luego "1" (o "lunes a las 15") para ver el agendamiento 100% autónomo.',
     },
   ]);
   const chatBoxRef = useRef<HTMLDivElement | null>(null);
@@ -69,17 +84,60 @@ export function WhatsAppAgentConsole({ user }: WhatsAppAgentConsoleProps) {
     }
   }, [messages]);
 
+  async function refreshBookings() {
+    try {
+      const token = await user.getIdToken();
+      const res = await fetch('/api/admin/bookings', {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (res.ok) {
+        const data = await res.json();
+        setBookings(Array.isArray(data.bookings) ? data.bookings : []);
+      }
+    } catch {
+      // Ignore offline local errors
+    }
+  }
+
+  async function handleBookingStatus(bookingId: string, nextStatus: 'completada' | 'cancelada') {
+    try {
+      const token = await user.getIdToken();
+      const res = await fetch(`/api/admin/bookings/${encodeURIComponent(bookingId)}`, {
+        method: 'PATCH',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ status: nextStatus }),
+      });
+      if (res.ok) {
+        await refreshBookings();
+      }
+    } catch {
+      // Ignore transient error
+    }
+  }
+
   useEffect(() => {
     let active = true;
     async function load() {
       setLoadingStatus(true);
       try {
         const token = await user.getIdToken();
-        const res = await fetch('/api/whatsapp/status', {
-          headers: { Authorization: `Bearer ${token}` },
-        });
-        if (res.ok && active) {
-          setStatus((await res.json()) as WhatsAppStatus);
+        const [statusRes, bookingsRes] = await Promise.all([
+          fetch('/api/whatsapp/status', {
+            headers: { Authorization: `Bearer ${token}` },
+          }),
+          fetch('/api/admin/bookings', {
+            headers: { Authorization: `Bearer ${token}` },
+          }),
+        ]);
+        if (statusRes.ok && active) {
+          setStatus((await statusRes.json()) as WhatsAppStatus);
+        }
+        if (bookingsRes.ok && active) {
+          const bData = await bookingsRes.json();
+          setBookings(Array.isArray(bData.bookings) ? bData.bookings : []);
         }
       } catch {
         // Silent fallback in local dev without backend
@@ -122,7 +180,7 @@ export function WhatsAppAgentConsole({ user }: WhatsAppAgentConsoleProps) {
       const metaBits = [
         `Motor: ${data.engine}`,
         data.verticalSlug ? `Vertical: ${data.verticalSlug}` : null,
-        data.isQualified ? 'Lead Calificado' : 'En calificación',
+        data.booking ? `Agenda confirmada (${data.booking.slotLabel})` : null,
         data.crmProposalId ? `Guardado en CRM (${data.crmProposalId})` : null,
       ].filter(Boolean);
       setMessages((prev) => [
@@ -133,6 +191,9 @@ export function WhatsAppAgentConsole({ user }: WhatsAppAgentConsoleProps) {
           meta: metaBits.join(' · '),
         },
       ]);
+      if (data.booking) {
+        refreshBookings();
+      }
     } catch (err) {
       setErrorMsg(
         err instanceof Error ? err.message : 'No se pudo contactar al simulador.'
@@ -151,6 +212,7 @@ export function WhatsAppAgentConsole({ user }: WhatsAppAgentConsoleProps) {
     status?.webhookUrl || 'https://vektor-agents.cloud.run/api/whatsapp/webhook';
 
   return (
+    <>
     <div className="split-panel">
       <div className="surface-card">
         <div
@@ -449,5 +511,125 @@ export function WhatsAppAgentConsole({ user }: WhatsAppAgentConsoleProps) {
         </form>
       </div>
     </div>
+
+    <div className="surface-card" style={{ marginTop: 24 }}>
+      <div
+        style={{
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          gap: 12,
+          flexWrap: 'wrap',
+          marginBottom: 14,
+        }}
+      >
+        <div>
+          <h3 style={{ margin: 0, fontSize: 17 }}>
+            Agenda Autónoma de Reuniones ({bookings.length})
+          </h3>
+          <span style={{ fontSize: 13, color: 'var(--text-muted)' }}>
+            Reuniones confirmadas directamente por el agente en WhatsApp (hora Uruguay).
+          </span>
+        </div>
+        <button
+          type="button"
+          className="btn btn-secondary btn-sm"
+          onClick={refreshBookings}
+        >
+          Actualizar agenda
+        </button>
+      </div>
+
+      {bookings.length === 0 ? (
+        <div className="empty-state" style={{ padding: '24px 16px' }}>
+          <p style={{ margin: 0 }}>
+            Todavía no hay reuniones agendadas automáticamente. Prueba escribir{' '}
+            <strong>“quiero agendar”</strong> en WhatsApp o en el simulador de arriba.
+          </p>
+        </div>
+      ) : (
+        <div className="table-wrap">
+          <table className="data-table">
+            <thead>
+              <tr>
+                <th>Horario (UY)</th>
+                <th>Prospecto / Empresa</th>
+                <th>Vertical</th>
+                <th>Estado</th>
+                <th>Calendario y Acciones</th>
+              </tr>
+            </thead>
+            <tbody>
+              {bookings.map((b) => (
+                <tr key={b.id}>
+                  <td className="mono" style={{ whiteSpace: 'nowrap' }}>
+                    {b.slotLabel}
+                  </td>
+                  <td>
+                    <strong>{b.companyName}</strong>
+                    <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                      {b.contactName} · +{b.phone}
+                    </div>
+                  </td>
+                  <td>{b.verticalName}</td>
+                  <td>
+                    <span
+                      className={`status-badge ${
+                        b.status === 'confirmada'
+                          ? 'status-ganado'
+                          : b.status === 'completada'
+                            ? 'status-calificado'
+                            : ''
+                      }`}
+                    >
+                      {b.status}
+                    </span>
+                  </td>
+                  <td>
+                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                      <a
+                        href={b.googleCalendarUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="btn btn-secondary btn-sm"
+                        style={{ textDecoration: 'none' }}
+                      >
+                        + Google Calendar
+                      </a>
+                      <a
+                        href={b.icsUrl}
+                        className="btn btn-ghost btn-sm"
+                        style={{ textDecoration: 'none' }}
+                      >
+                        .ics
+                      </a>
+                      {b.status === 'confirmada' && (
+                        <>
+                          <button
+                            type="button"
+                            className="btn btn-emerald btn-sm"
+                            onClick={() => handleBookingStatus(b.id, 'completada')}
+                          >
+                            Realizada
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-ghost btn-sm"
+                            onClick={() => handleBookingStatus(b.id, 'cancelada')}
+                          >
+                            Cancelar
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
+    </>
   );
 }
