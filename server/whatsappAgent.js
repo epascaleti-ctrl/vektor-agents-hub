@@ -1,5 +1,9 @@
 import crypto from 'node:crypto';
 import { CATALOG_SEED } from '../shared/catalogData.js';
+import {
+  buildFullSystemPrompt,
+  matchFaqOrObjection,
+} from './salesKnowledgeBase.js';
 
 const VERTICAL_KEYWORDS = [
   {
@@ -43,6 +47,31 @@ const VERTICAL_KEYWORDS = [
     keywords: ['10', 'pentest', 'software', 'ci/cd', 'codigo', 'vulnerabilidad', 'appsec', 'release'],
   },
 ];
+
+let cachedCatalog = null;
+let cachedCatalogAt = 0;
+const CATALOG_CACHE_TTL_MS = 60_000;
+
+async function getLiveCatalog(adminDb) {
+  const now = Date.now();
+  if (cachedCatalog && now - cachedCatalogAt < CATALOG_CACHE_TTL_MS) {
+    return cachedCatalog;
+  }
+  if (!adminDb) {
+    return CATALOG_SEED;
+  }
+  try {
+    const snap = await adminDb.collection('agents').orderBy('order', 'asc').get();
+    if (!snap.empty) {
+      cachedCatalog = snap.docs.map((d) => d.data());
+      cachedCatalogAt = now;
+      return cachedCatalog;
+    }
+  } catch (err) {
+    console.warn('[WhatsApp Agent] Live catalog read fallback:', err.message);
+  }
+  return CATALOG_SEED;
+}
 
 function normalizeText(text) {
   return String(text || '')
@@ -98,41 +127,14 @@ export function verifyMetaSignature(rawBodyBuffer, signatureHeader, appSecret) {
   return crypto.timingSafeEqual(a, b);
 }
 
-async function generateGeminiReply(userMessage, session) {
+async function generateGeminiReply(userMessage, session, liveCatalog) {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) return null;
 
-  const catalogBrief = CATALOG_SEED.map(
-    (a) =>
-      `${String(a.order).padStart(2, '0')}. ${a.name} (slug: ${a.slug}) — desde $${a.baseMonthlyUsd}/mes USD — ${a.pricingLabel} — ROI ${a.avgRoiMultiplier}x`
-  ).join('\n');
-
-  const systemPrompt = `Eres el Agente Comercial B2B oficial de Vektor Agents en WhatsApp (+598 97 973 221, Uruguay / LATAM / España, precios en USD).
-Tu objetivo es atender en español con tono ejecutivo, claro y conciso (máximo 4 líneas por mensaje), responder dudas sobre nuestras 10 verticales y calificar al prospecto (nombre de empresa, vertical de interés y objetivo/volumen) para ofrecer un Piloto Acotado de 14 días ($1,500–$2,500 USD) o derivarlo a una llamada de 15 minutos.
-
-Catálogo oficial:
-${catalogBrief}
-
-Sitio web y herramientas gratuitas: https://vektor-agents.cloud.run (incluye Auditor Real de Facturas #07 y Calculadora de ROI).
-Estado actual del lead: ${JSON.stringify({
-    verticalSlug: session.verticalSlug || null,
-    companyName: session.companyName || null,
-    contactName: session.contactName || null,
-    turns: session.turns || 0,
-  })}
-
-Responde ESTRICTAMENTE en JSON válido con esta forma (sin markdown):
-{
-  "reply": "texto para enviar por WhatsApp",
-  "verticalSlug": "slug del catálogo o null",
-  "companyName": "nombre de empresa detectado o null",
-  "estimatedBudgetUsd": numero o null,
-  "wantsHuman": boolean,
-  "isQualified": boolean
-}`;
+  const systemPrompt = buildFullSystemPrompt(liveCatalog, session);
 
   const historyText = (session.history || [])
-    .slice(-6)
+    .slice(-8)
     .map((m) => `${m.role === 'user' ? 'Cliente' : 'Agente'}: ${m.text}`)
     .join('\n');
 
@@ -154,7 +156,7 @@ Responde ESTRICTAMENTE en JSON válido con esta forma (sin markdown):
       ],
       generationConfig: {
         temperature: 0.3,
-        maxOutputTokens: 450,
+        maxOutputTokens: 520,
         responseMimeType: 'application/json',
       },
     }),
@@ -172,7 +174,7 @@ Responde ESTRICTAMENTE en JSON válido con esta forma (sin markdown):
   return parsed;
 }
 
-function generateDeterministicReply(userMessage, session) {
+function generateDeterministicReply(userMessage, session, liveCatalog) {
   const norm = normalizeText(userMessage);
   const detectedSlug = detectVerticalSlug(userMessage) || session.verticalSlug || null;
   const detectedCompany = extractCompanyName(userMessage) || session.companyName || null;
@@ -182,17 +184,30 @@ function generateDeterministicReply(userMessage, session) {
     norm.includes('persona') ||
     norm.includes('llamada') ||
     norm.includes('reunion') ||
-    norm.includes('agendar') ||
-    norm.includes('piloto');
+    norm.includes('agendar');
 
+  const activeCatalog = liveCatalog.filter((a) => a.status !== 'paused');
   const vertical = detectedSlug
-    ? CATALOG_SEED.find((a) => a.slug === detectedSlug) || null
+    ? liveCatalog.find((a) => a.slug === detectedSlug) || null
     : null;
+
+  // Check full sales knowledge base (objections, deliverables, partners, discounts, pilot, privacy, ERP, full list)
+  const faqMatch = matchFaqOrObjection(norm, vertical, liveCatalog);
+  if (faqMatch) {
+    return {
+      reply: faqMatch.reply,
+      verticalSlug: detectedSlug,
+      companyName: detectedCompany,
+      estimatedBudgetUsd: detectedBudget || (vertical ? vertical.baseMonthlyUsd : 1500),
+      wantsHuman,
+      isQualified: Boolean(faqMatch.isQualified || session.isQualified),
+    };
+  }
 
   if (wantsHuman) {
     const refName = vertical ? vertical.name : 'agentes de IA a medida';
     return {
-      reply: `Perfecto. Dejé tu solicitud marcada como prioritaria para ${refName}${detectedCompany ? ` (${detectedCompany})` : ''}. Un especialista de Vektor Agents te escribirá por este mismo chat para coordinar 15 minutos y revisar un Piloto de 14 días. Mientras tanto puedes simular tu ahorro exacto en https://vektor-agents.cloud.run`,
+      reply: `Perfecto. Dejé tu solicitud marcada como prioritaria para *${refName}*${detectedCompany ? ` (${detectedCompany})` : ''}. Un especialista de Vektor Agents te escribirá por este mismo chat para coordinar 15 minutos y revisar un *Piloto Acotado de 14 días* ($1,500–$2,500 USD). Mientras tanto puedes simular tu ahorro exacto en https://vektor-agents.cloud.run`,
       verticalSlug: detectedSlug,
       companyName: detectedCompany,
       estimatedBudgetUsd: detectedBudget || (vertical ? vertical.baseMonthlyUsd : 1500),
@@ -202,8 +217,11 @@ function generateDeterministicReply(userMessage, session) {
   }
 
   if (vertical && !detectedCompany) {
+    const firstDeliverable = vertical.deliverables?.[0]
+      ? `\nIncluye: ${vertical.deliverables[0]}.`
+      : '';
     return {
-      reply: `Excelente elección: *${vertical.name}* (${vertical.pricingLabel}, desde $${vertical.baseMonthlyUsd} USD/mes, ROI promedio ${vertical.avgRoiMultiplier}x).\n\nPara prepararte un estimado exacto y ver si califica a un Piloto de 14 días, cuéntame: ¿cuál es el nombre de tu empresa y qué volumen mensual manejan?`,
+      reply: `Excelente elección: *${vertical.name}*\n• Esquema: ${vertical.pricingLabel}\n• Tarifa actual: desde *$${vertical.baseMonthlyUsd} USD/mes* (ROI promedio ${vertical.avgRoiMultiplier}x · despliegue ${vertical.implementationWeeks} sem.)${firstDeliverable}\n\nPara prepararte un estimado exacto o un Piloto de 14 días, cuéntame: ¿cuál es el nombre de tu empresa y qué volumen mensual manejan?`,
       verticalSlug: vertical.slug,
       companyName: null,
       estimatedBudgetUsd: detectedBudget || vertical.baseMonthlyUsd,
@@ -215,7 +233,7 @@ function generateDeterministicReply(userMessage, session) {
   if (vertical && detectedCompany) {
     const budget = detectedBudget || vertical.baseMonthlyUsd;
     return {
-      reply: `¡Gracias! Ya registré a *${detectedCompany}* para *${vertical.name}* (inversión estimada desde $${budget} USD/mes, despliegue en ${vertical.implementationWeeks} semanas).\n\n¿Prefieres que te enviemos una propuesta formal de Piloto Acotado de 14 días por aquí o coordinamos una llamada rápida de 15 min? También puedes probarlo ahora en https://vektor-agents.cloud.run`,
+      reply: `¡Gracias! Ya registré a *${detectedCompany}* para *${vertical.name}* (inversión estimada desde *$${budget} USD/mes*, despliegue en ${vertical.implementationWeeks} semanas).\n\n¿Prefieres arrancar con un *Piloto Acotado de 14 días* ($1,500–$2,500 USD) o coordinamos una llamada rápida de 15 min? También puedes probar el simulador ahora en https://vektor-agents.cloud.run`,
       verticalSlug: vertical.slug,
       companyName: detectedCompany,
       estimatedBudgetUsd: budget,
@@ -225,8 +243,11 @@ function generateDeterministicReply(userMessage, session) {
   }
 
   if (norm.includes('precio') || norm.includes('costo') || norm.includes('cuanto')) {
+    const v7 = activeCatalog.find((a) => a.slug === 'automatizacion-contable-financiera');
+    const v5 = activeCatalog.find((a) => a.slug === 'ventas-atencion-cliente');
+    const v2 = activeCatalog.find((a) => a.slug === 'gestion-publicidad-digital');
     return {
-      reply: `En *Vektor Agents* atamos el precio a resultados medibles (desde $890 a $3,400 USD/mes según vertical, o pilotos de 14 días desde $1,500 USD).\n\nLas 3 más pedidas hoy son:\n• *#07* Auditor de Facturas y Duplicados (desde $1,350/mes)\n• *#05* Ventas B2B y Soporte WhatsApp (desde $1,100/mes)\n• *#02* Publicidad Digital Autónoma (desde $1,450/mes)\n\n¿Cuál de estas áreas te gustaría automatizar primero?`,
+      reply: `En *Vektor Agents* atamos el precio a resultados medibles (pilotos de 14 días desde $1,500 USD y planes mensuales desde $890 USD):\n• *#07* Auditor de Facturas y Duplicados (desde $${v7?.baseMonthlyUsd ?? 1350}/mes)\n• *#05* Ventas B2B y Soporte WhatsApp (desde $${v5?.baseMonthlyUsd ?? 1100}/mes)\n• *#02* Publicidad Digital Autónoma (desde $${v2?.baseMonthlyUsd ?? 1450}/mes)\n• Descuentos multi-agente del *10% al 18%*.\n\n¿Cuál de estas áreas te gustaría automatizar primero?`,
       verticalSlug: null,
       companyName: detectedCompany,
       estimatedBudgetUsd: detectedBudget,
@@ -236,7 +257,7 @@ function generateDeterministicReply(userMessage, session) {
   }
 
   return {
-    reply: `¡Hola! Soy el asistente comercial de *Vektor Agents* (https://vektor-agents.cloud.run).\n\nImplementamos 10 verticales de agentes de IA con precios ligados a resultados. Cuéntame qué quieres resolver primero:\n• *#07* Detectar facturas duplicadas y errores de IVA\n• *#05* Calificar leads y atender ventas/soporte 24/7\n• *#02* Optimizar campañas de publicidad digital\n• *Otra vertical* (compras, banca/fraude, seguridad, x402)\n\nResponde con el número o tu objetivo y te armo un estimado en segundos.`,
+    reply: `¡Hola! Soy el asistente comercial de *Vektor Agents* (https://vektor-agents.cloud.run).\n\nImplementamos *${activeCatalog.length} verticales de agentes de IA* con precios ligados a resultados. Cuéntame qué quieres resolver primero:\n• *#07* Detectar facturas duplicadas y errores de IVA (auditor gratis en la web)\n• *#05* Calificar leads y atender ventas/soporte 24/7\n• *#02* Optimizar campañas de publicidad digital\n• Escribe *catalogo* para ver las 10 verticales, *piloto* o *partner* para alianzas.`,
     verticalSlug: null,
     companyName: detectedCompany,
     estimatedBudgetUsd: detectedBudget,
@@ -254,6 +275,7 @@ export async function processWhatsAppIncoming({
 }) {
   const cleanPhone = String(phone || 'demo').replace(/[^\d]/g, '').slice(0, 20) || 'demo';
   const now = new Date().toISOString();
+  const liveCatalog = await getLiveCatalog(adminDb);
 
   let session = {
     phone: cleanPhone,
@@ -278,21 +300,23 @@ export async function processWhatsAppIncoming({
   }
 
   let decision = null;
-  let engine = 'rules';
+  let engine = 'knowledge-rules';
   try {
-    decision = await generateGeminiReply(text, session);
+    decision = await generateGeminiReply(text, session, liveCatalog);
     if (decision) engine = 'gemini-2.5-flash';
   } catch (err) {
-    console.warn('[WhatsApp Agent] Gemini fallback to deterministic engine:', err.message);
+    console.warn('[WhatsApp Agent] Gemini fallback to sales knowledge engine:', err.message);
   }
   if (!decision) {
-    decision = generateDeterministicReply(text, session);
+    decision = generateDeterministicReply(text, session, liveCatalog);
   }
 
   const nextVertical = decision.verticalSlug || session.verticalSlug || 'ventas-atencion-cliente';
   const nextCompany = decision.companyName || session.companyName || `Prospecto WhatsApp +${cleanPhone}`;
   const matchedAgent =
-    CATALOG_SEED.find((a) => a.slug === nextVertical) || CATALOG_SEED[4];
+    liveCatalog.find((a) => a.slug === nextVertical) ||
+    CATALOG_SEED.find((a) => a.slug === nextVertical) ||
+    CATALOG_SEED[4];
   const nextBudget = Number(decision.estimatedBudgetUsd) || matchedAgent.baseMonthlyUsd;
 
   const updatedHistory = [
@@ -423,6 +447,8 @@ export function getWhatsAppConfigStatus() {
     phoneNumberIdConfigured: Boolean(process.env.WHATSAPP_PHONE_NUMBER_ID),
     appSecretConfigured: Boolean(process.env.WHATSAPP_APP_SECRET),
     geminiConfigured: Boolean(process.env.GEMINI_API_KEY),
+    knowledgeBaseLoaded: true,
+    liveCatalogSync: true,
     readyForMetaLive: Boolean(
       process.env.WHATSAPP_VERIFY_TOKEN &&
         process.env.WHATSAPP_ACCESS_TOKEN &&
