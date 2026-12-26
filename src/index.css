@@ -1083,6 +1083,28 @@ button {
   }
 }
 
+@media (max-width: 768px) {
+  .topbar {
+    position: static;
+  }
+
+  .topbar-inner {
+    gap: 10px;
+  }
+
+  .nav-links {
+    width: 100%;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    padding-bottom: 4px;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .nav-btn {
+    flex-shrink: 0;
+  }
+}
+
 @media (max-width: 600px) {
   .form-grid-2,
   .agent-checklist,
@@ -1096,10 +1118,14 @@ button {
   }
 }
 
+.site-footer {
+  padding-bottom: 84px;
+}
+
 .floating-wa-btn {
   position: fixed;
-  right: 22px;
-  bottom: 22px;
+  right: 18px;
+  bottom: 18px;
   z-index: 50;
   display: inline-flex;
   align-items: center;

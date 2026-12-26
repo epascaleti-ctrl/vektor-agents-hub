@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import {
   CheckCircle2,
   Copy,
@@ -7,6 +7,16 @@ import {
   AlertCircle,
 } from 'lucide-react';
 import type { User } from 'firebase/auth';
+
+function renderFormattedText(text: string): ReactNode[] {
+  const parts = text.split(/(\*[^*\n]+\*)/g);
+  return parts.map((part, i) => {
+    if (part.startsWith('*') && part.endsWith('*') && part.length > 2) {
+      return <strong key={i}>{part.slice(1, -1)}</strong>;
+    }
+    return part;
+  });
+}
 
 interface WhatsAppStatus {
   webhookUrl: string;
@@ -51,6 +61,13 @@ export function WhatsAppAgentConsole({ user }: WhatsAppAgentConsoleProps) {
       text: 'Simulador listo. Escribe como si fueras un prospecto escribiendo a +598 97 973 221 para probar la calificación automática y el registro en tu CRM.',
     },
   ]);
+  const chatBoxRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (chatBoxRef.current) {
+      chatBoxRef.current.scrollTop = chatBoxRef.current.scrollHeight;
+    }
+  }, [messages]);
 
   useEffect(() => {
     let active = true;
@@ -347,13 +364,14 @@ export function WhatsAppAgentConsole({ user }: WhatsAppAgentConsoleProps) {
         </div>
 
         <div
+          ref={chatBoxRef}
           style={{
             border: '1px solid var(--border-hairline)',
             borderRadius: 10,
             background: 'var(--bg-canvas)',
             padding: 14,
-            minHeight: 220,
-            maxHeight: 300,
+            minHeight: 280,
+            maxHeight: 420,
             overflowY: 'auto',
             display: 'flex',
             flexDirection: 'column',
@@ -366,7 +384,7 @@ export function WhatsAppAgentConsole({ user }: WhatsAppAgentConsoleProps) {
               key={idx}
               style={{
                 alignSelf: m.role === 'user' ? 'flex-end' : 'flex-start',
-                maxWidth: '88%',
+                maxWidth: '90%',
                 padding: '10px 13px',
                 borderRadius: 10,
                 background:
@@ -383,9 +401,10 @@ export function WhatsAppAgentConsole({ user }: WhatsAppAgentConsoleProps) {
                     : '1px solid var(--border-hairline)',
                 fontSize: 13.5,
                 whiteSpace: 'pre-wrap',
+                lineHeight: 1.5,
               }}
             >
-              <div>{m.text}</div>
+              <div>{renderFormattedText(m.text)}</div>
               {m.meta && (
                 <div
                   className="mono"

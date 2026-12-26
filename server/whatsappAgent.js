@@ -48,6 +48,14 @@ const VERTICAL_KEYWORDS = [
   },
 ];
 
+const NON_COMPANY_STARTERS = new Set([
+  'hola', 'buenas', 'buen', 'si', 'sí', 'no', 'ok', 'okey', 'dale', 'genial',
+  'perfecto', 'gracias', 'quiero', 'necesito', 'cuanto', 'cuánto', 'como',
+  'cómo', 'cual', 'cuál', 'que', 'qué', 'tengo', 'unos', 'aprox', 'mas',
+  'más', 'menos', 'pero', 'para', 'por', 'con', 'sin', 'me', 'mi', 'nos',
+  'estoy', 'estamos', 'busco', 'precio', 'costo', 'piloto', 'catalogo',
+]);
+
 let cachedCatalog = null;
 let cachedCatalogAt = 0;
 const CATALOG_CACHE_TTL_MS = 60_000;
@@ -95,14 +103,37 @@ function detectVerticalSlug(text) {
   return null;
 }
 
-function extractCompanyName(text) {
-  const match = String(text || '').match(
-    /(?:empresa|compa[ñn]ia|somos|trabajo en|de|para)\s+([A-ZÁÉÍÓÚÑ][A-Za-zÁÉÍÓÚÑáéíóúñ0-9&.\- ]{2,40})/i
+function extractCompanyName(text, askedForCompany = false) {
+  const raw = String(text || '').trim();
+  const explicitMatch = raw.match(
+    /(?:empresa|compa[ñn]ia|compa[ñn]ía|somos|trabajo en|me llamo.*?de)\s+([A-ZÁÉÍÓÚÑ][A-Za-zÁÉÍÓÚÑáéíóúñ0-9&.\- ]{1,40})/i
   );
-  if (!match) return null;
-  const candidate = match[1].trim().replace(/[.,;:!?]+$/, '');
-  if (candidate.length < 2) return null;
-  return candidate.slice(0, 120);
+  if (explicitMatch) {
+    const candidate = explicitMatch[1]
+      .split(/\s+(?:y|pero|no|tengo|unos|con|para|cuanto|cuánto)\b/i)[0]
+      .trim()
+      .replace(/[.,;:!?]+$/, '');
+    if (candidate.length >= 2 && !NON_COMPANY_STARTERS.has(normalizeText(candidate))) {
+      return candidate.slice(0, 120);
+    }
+  }
+
+  // If the agent just asked for the company name, capture a leading proper noun (e.g., "Guata no tengo el volumen...")
+  if (askedForCompany) {
+    const leadMatch = raw.match(/^([A-ZÁÉÍÓÚÑ][A-Za-zÁÉÍÓÚÑáéíóúñ0-9&.\-]{2,30})(?:\s+([A-ZÁÉÍÓÚÑ][A-Za-zÁÉÍÓÚÑáéíóúñ0-9&.\-]{1,25}))?/);
+    if (leadMatch) {
+      const firstWord = leadMatch[1];
+      if (!NON_COMPANY_STARTERS.has(normalizeText(firstWord))) {
+        const secondWord =
+          leadMatch[2] && !NON_COMPANY_STARTERS.has(normalizeText(leadMatch[2]))
+            ? ` ${leadMatch[2]}`
+            : '';
+        return `${firstWord}${secondWord}`.slice(0, 120);
+      }
+    }
+  }
+
+  return null;
 }
 
 function extractBudgetUsd(text) {
@@ -110,6 +141,40 @@ function extractBudgetUsd(text) {
   if (!match) return null;
   const raw = Number((match[1] || match[2] || '').replace(/[^\d]/g, ''));
   return Number.isFinite(raw) && raw > 0 ? raw : null;
+}
+
+function extractMonthlyVolume(text) {
+  const norm = normalizeText(text).replace(/[.,]/g, ' ');
+  const contextual = norm.match(
+    /(?:unos|aprox|alrededor de|cerca de|como|son|manejo|manejamos|procesamos|recibimos|tengo)?\s*(\d{1,6})\s*(?:por mes|al mes|mensual|mensuales|mes|facturas|leads|tickets|consultas|ordenes|agentes|repositorios|campanas|ventas)/
+  );
+  if (contextual) {
+    const n = Number(contextual[1]);
+    if (Number.isFinite(n) && n > 0) return n;
+  }
+  const fallback = norm.match(/\b(\d{2,5})\b/);
+  if (fallback && (norm.includes('mes') || norm.includes('volum') || norm.includes('cantid') || norm.includes('cuanto') || norm.includes('cost'))) {
+    const n = Number(fallback[1]);
+    if (Number.isFinite(n) && n > 0) return n;
+  }
+  return null;
+}
+
+function estimateMonthlyQuoteUsd(vertical, rawVolume) {
+  if (!vertical) return 1350;
+  if (!rawVolume || rawVolume <= 0) return vertical.baseMonthlyUsd;
+  const metricLower = normalizeText(vertical.unitMetricLabel || '');
+  let scaledUnits = rawVolume;
+  if (metricLower.includes('miles')) {
+    scaledUnits = Math.max(1, rawVolume / 1000);
+  } else if (metricLower.includes('cientos')) {
+    scaledUnits = Math.max(1, rawVolume / 100);
+  }
+  // Outcome-based tier estimate matching RoiCalculator formula
+  const outcomePrice = Math.round(
+    vertical.baseMonthlyUsd * 0.55 + scaledUnits * vertical.unitPriceUsd * 0.85
+  );
+  return Math.max(Math.round(vertical.baseMonthlyUsd * 0.6), outcomePrice);
 }
 
 export function verifyMetaSignature(rawBodyBuffer, signatureHeader, appSecret) {
@@ -176,9 +241,25 @@ async function generateGeminiReply(userMessage, session, liveCatalog) {
 
 function generateDeterministicReply(userMessage, session, liveCatalog) {
   const norm = normalizeText(userMessage);
+  const lastAgentText = [...(session.history || [])]
+    .reverse()
+    .find((m) => m.role === 'agent')?.text || '';
+  const askedForCompany = normalizeText(lastAgentText).includes('nombre de tu empresa');
+
   const detectedSlug = detectVerticalSlug(userMessage) || session.verticalSlug || null;
-  const detectedCompany = extractCompanyName(userMessage) || session.companyName || null;
+  const detectedCompany =
+    extractCompanyName(userMessage, askedForCompany) || session.companyName || null;
+  const detectedVolume = extractMonthlyVolume(userMessage) || session.monthlyVolume || null;
   const detectedBudget = extractBudgetUsd(userMessage) || session.estimatedBudgetUsd || null;
+  const asksCost =
+    norm.includes('cuanto') ||
+    norm.includes('costar') ||
+    norm.includes('cuesta') ||
+    norm.includes('precio') ||
+    norm.includes('tarifa') ||
+    norm.includes('presupuesto') ||
+    norm.includes('saldria') ||
+    norm.includes('sale');
   const wantsHuman =
     norm.includes('humano') ||
     norm.includes('persona') ||
@@ -191,32 +272,66 @@ function generateDeterministicReply(userMessage, session, liveCatalog) {
     ? liveCatalog.find((a) => a.slug === detectedSlug) || null
     : null;
 
-  // Check full sales knowledge base (objections, deliverables, partners, discounts, pilot, privacy, ERP, full list)
+  // 1. Check full sales knowledge base (objections, deliverables, partners, discounts, pilot, privacy, ERP, full list)
   const faqMatch = matchFaqOrObjection(norm, vertical, liveCatalog);
   if (faqMatch) {
     return {
       reply: faqMatch.reply,
       verticalSlug: detectedSlug,
       companyName: detectedCompany,
+      monthlyVolume: detectedVolume,
       estimatedBudgetUsd: detectedBudget || (vertical ? vertical.baseMonthlyUsd : 1500),
       wantsHuman,
       isQualified: Boolean(faqMatch.isQualified || session.isQualified),
     };
   }
 
+  // 2. Human handoff / scheduling
   if (wantsHuman) {
     const refName = vertical ? vertical.name : 'agentes de IA a medida';
     return {
       reply: `Perfecto. Dejé tu solicitud marcada como prioritaria para *${refName}*${detectedCompany ? ` (${detectedCompany})` : ''}. Un especialista de Vektor Agents te escribirá por este mismo chat para coordinar 15 minutos y revisar un *Piloto Acotado de 14 días* ($1,500–$2,500 USD). Mientras tanto puedes simular tu ahorro exacto en https://vektor-agents.cloud.run`,
       verticalSlug: detectedSlug,
       companyName: detectedCompany,
+      monthlyVolume: detectedVolume,
       estimatedBudgetUsd: detectedBudget || (vertical ? vertical.baseMonthlyUsd : 1500),
       wantsHuman: true,
       isQualified: true,
     };
   }
 
-  if (vertical && !detectedCompany) {
+  // 3. Vertical selected + user gave volume OR asked how much it costs (NEVER repeat intro!)
+  if (vertical && (detectedVolume || asksCost)) {
+    const estimatedOutcome = estimateMonthlyQuoteUsd(vertical, detectedVolume || 50);
+    const volText = detectedVolume ? `para *~${detectedVolume} operaciones/mes*` : 'para un volumen inicial';
+    const companyLabel = detectedCompany ? ` para *${detectedCompany}*` : '';
+    return {
+      reply: `Con gusto, aquí tienes el estimado${companyLabel} en *${vertical.name}* (${volText}):\n• *Modalidad por resultado:* desde *$${estimatedOutcome} USD/mes* (cuota fija reducida + pago por resultado verificado).\n• *Suscripción estándar:* desde *$${vertical.baseMonthlyUsd} USD/mes*.\n• *Piloto Acotado de 14 días:* *$1,500 USD* pago único para validar el ROI antes de pasar a mensualidad.\n\n¿Te gustaría arrancar con el Piloto de 14 días o coordinamos una llamada breve de 15 min?`,
+      verticalSlug: vertical.slug,
+      companyName: detectedCompany,
+      monthlyVolume: detectedVolume,
+      estimatedBudgetUsd: estimatedOutcome,
+      wantsHuman: false,
+      isQualified: true,
+    };
+  }
+
+  // 4. Vertical selected + company known
+  if (vertical && detectedCompany) {
+    const budget = detectedBudget || vertical.baseMonthlyUsd;
+    return {
+      reply: `¡Gracias! Ya registré a *${detectedCompany}* para *${vertical.name}* (inversión estimada desde *$${budget} USD/mes*, despliegue en ${vertical.implementationWeeks} semanas).\n\n¿Prefieres arrancar con un *Piloto Acotado de 14 días* ($1,500–$2,500 USD) o coordinamos una llamada rápida de 15 min? También puedes simular tu ahorro en https://vektor-agents.cloud.run`,
+      verticalSlug: vertical.slug,
+      companyName: detectedCompany,
+      monthlyVolume: detectedVolume,
+      estimatedBudgetUsd: budget,
+      wantsHuman: false,
+      isQualified: true,
+    };
+  }
+
+  // 5. Vertical selected for the first time (only ask for company/volume once)
+  if (vertical && !askedForCompany) {
     const firstDeliverable = vertical.deliverables?.[0]
       ? `\nIncluye: ${vertical.deliverables[0]}.`
       : '';
@@ -224,25 +339,15 @@ function generateDeterministicReply(userMessage, session, liveCatalog) {
       reply: `Excelente elección: *${vertical.name}*\n• Esquema: ${vertical.pricingLabel}\n• Tarifa actual: desde *$${vertical.baseMonthlyUsd} USD/mes* (ROI promedio ${vertical.avgRoiMultiplier}x · despliegue ${vertical.implementationWeeks} sem.)${firstDeliverable}\n\nPara prepararte un estimado exacto o un Piloto de 14 días, cuéntame: ¿cuál es el nombre de tu empresa y qué volumen mensual manejan?`,
       verticalSlug: vertical.slug,
       companyName: null,
+      monthlyVolume: detectedVolume,
       estimatedBudgetUsd: detectedBudget || vertical.baseMonthlyUsd,
       wantsHuman: false,
       isQualified: false,
     };
   }
 
-  if (vertical && detectedCompany) {
-    const budget = detectedBudget || vertical.baseMonthlyUsd;
-    return {
-      reply: `¡Gracias! Ya registré a *${detectedCompany}* para *${vertical.name}* (inversión estimada desde *$${budget} USD/mes*, despliegue en ${vertical.implementationWeeks} semanas).\n\n¿Prefieres arrancar con un *Piloto Acotado de 14 días* ($1,500–$2,500 USD) o coordinamos una llamada rápida de 15 min? También puedes probar el simulador ahora en https://vektor-agents.cloud.run`,
-      verticalSlug: vertical.slug,
-      companyName: detectedCompany,
-      estimatedBudgetUsd: budget,
-      wantsHuman: false,
-      isQualified: true,
-    };
-  }
-
-  if (norm.includes('precio') || norm.includes('costo') || norm.includes('cuanto')) {
+  // 6. General pricing question without vertical chosen yet
+  if (asksCost) {
     const v7 = activeCatalog.find((a) => a.slug === 'automatizacion-contable-financiera');
     const v5 = activeCatalog.find((a) => a.slug === 'ventas-atencion-cliente');
     const v2 = activeCatalog.find((a) => a.slug === 'gestion-publicidad-digital');
@@ -250,9 +355,24 @@ function generateDeterministicReply(userMessage, session, liveCatalog) {
       reply: `En *Vektor Agents* atamos el precio a resultados medibles (pilotos de 14 días desde $1,500 USD y planes mensuales desde $890 USD):\n• *#07* Auditor de Facturas y Duplicados (desde $${v7?.baseMonthlyUsd ?? 1350}/mes)\n• *#05* Ventas B2B y Soporte WhatsApp (desde $${v5?.baseMonthlyUsd ?? 1100}/mes)\n• *#02* Publicidad Digital Autónoma (desde $${v2?.baseMonthlyUsd ?? 1450}/mes)\n• Descuentos multi-agente del *10% al 18%*.\n\n¿Cuál de estas áreas te gustaría automatizar primero?`,
       verticalSlug: null,
       companyName: detectedCompany,
+      monthlyVolume: detectedVolume,
       estimatedBudgetUsd: detectedBudget,
       wantsHuman: false,
       isQualified: false,
+    };
+  }
+
+  // 7. Follow-up if already in a vertical conversation without matching above
+  if (vertical) {
+    const est = estimateMonthlyQuoteUsd(vertical, detectedVolume);
+    return {
+      reply: `Anotado sobre *${vertical.name}*. Con los datos actuales te podemos proponer un *Piloto Acotado de 14 días* ($1,500 USD) o plan mensual por resultado desde *$${est} USD/mes*.\n\n¿Quieres que un especialista te escriba para agendar 15 minutos, o prefieres ver la Calculadora de ROI en https://vektor-agents.cloud.run?`,
+      verticalSlug: vertical.slug,
+      companyName: detectedCompany,
+      monthlyVolume: detectedVolume,
+      estimatedBudgetUsd: est,
+      wantsHuman: false,
+      isQualified: true,
     };
   }
 
@@ -260,6 +380,7 @@ function generateDeterministicReply(userMessage, session, liveCatalog) {
     reply: `¡Hola! Soy el asistente comercial de *Vektor Agents* (https://vektor-agents.cloud.run).\n\nImplementamos *${activeCatalog.length} verticales de agentes de IA* con precios ligados a resultados. Cuéntame qué quieres resolver primero:\n• *#07* Detectar facturas duplicadas y errores de IVA (auditor gratis en la web)\n• *#05* Calificar leads y atender ventas/soporte 24/7\n• *#02* Optimizar campañas de publicidad digital\n• Escribe *catalogo* para ver las 10 verticales, *piloto* o *partner* para alianzas.`,
     verticalSlug: null,
     companyName: detectedCompany,
+    monthlyVolume: detectedVolume,
     estimatedBudgetUsd: detectedBudget,
     wantsHuman: false,
     isQualified: false,
@@ -282,6 +403,7 @@ export async function processWhatsAppIncoming({
     contactName: contactName || `WhatsApp +${cleanPhone}`,
     verticalSlug: null,
     companyName: null,
+    monthlyVolume: null,
     estimatedBudgetUsd: null,
     turns: 0,
     history: [],
@@ -330,6 +452,7 @@ export async function processWhatsAppIncoming({
     contactName: (contactName || session.contactName || `WhatsApp +${cleanPhone}`).slice(0, 120),
     verticalSlug: decision.verticalSlug || session.verticalSlug || null,
     companyName: decision.companyName || session.companyName || null,
+    monthlyVolume: decision.monthlyVolume || session.monthlyVolume || null,
     estimatedBudgetUsd: nextBudget,
     isQualified: Boolean(decision.isQualified || session.isQualified),
     wantsHuman: Boolean(decision.wantsHuman || session.wantsHuman),
@@ -399,6 +522,7 @@ export async function processWhatsAppIncoming({
     engine,
     verticalSlug: nextSession.verticalSlug,
     companyName: nextSession.companyName,
+    monthlyVolume: nextSession.monthlyVolume,
     estimatedBudgetUsd: nextBudget,
     isQualified: nextSession.isQualified,
     wantsHuman: nextSession.wantsHuman,
