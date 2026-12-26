@@ -8,8 +8,10 @@ import {
   cancelPhoneBookings,
   createAutonomousBooking,
   getAvailableSlots,
+  getWeekdaySlotsForMonth,
   parseRequestedDateTime,
   parseRequestedMonth,
+  parseRequestedWeekday,
 } from './bookingEngine.js';
 
 const VERTICAL_KEYWORDS = [
@@ -193,9 +195,10 @@ function estimateMonthlyQuoteUsd(vertical, rawVolume) {
   return Math.max(Math.round(vertical.baseMonthlyUsd * 0.6), outcomePrice);
 }
 
-function isBookingIntent(normText, requestedMonth, parsedChoice) {
+function isBookingIntent(normText, requestedMonth, requestedWeekday, parsedChoice) {
   return Boolean(
     requestedMonth ||
+      requestedWeekday ||
       parsedChoice?.slot ||
       normText.includes('agend') ||
       normText.includes('reunion') ||
@@ -273,11 +276,12 @@ async function handleAutonomousScheduling({
     };
   }
 
-  // Try parsing a slot selection, explicit date ("12 de enero a las 11"), or target month ("en enero cuando tenes")
+  // Try parsing a slot selection, explicit date ("12 de enero a las 11"), target month ("en enero"), or weekday ("para los jueves")
   const parsedChoice = parseRequestedDateTime(userMessage, awaitingSlot ? offeredSlots : []);
   const requestedMonth = parseRequestedMonth(userMessage);
+  const requestedWeekday = parseRequestedWeekday(userMessage);
   const startNextWeek = norm.includes('semana que viene') || norm.includes('proxima semana');
-  const wantsToBook = isBookingIntent(norm, requestedMonth, parsedChoice);
+  const wantsToBook = isBookingIntent(norm, requestedMonth, requestedWeekday, parsedChoice);
 
   if (!wantsToBook && !(awaitingSlot && parsedChoice)) {
     return { handled: false };
@@ -332,18 +336,55 @@ async function handleAutonomousScheduling({
     };
   }
 
-  // Case 2: Prospect asked for a specific month ("En enero cuando tenes?"), next week, or general availability
+  // Case 2: Prospect asked for a specific weekday without an hour ("para los jueves", "qué jueves tenés en enero")
+  if (requestedWeekday) {
+    if (requestedWeekday.dayOfWeek === 0 || requestedWeekday.dayOfWeek === 6) {
+      const slots = await getAvailableSlots(adminDb, 4, requestedMonth, startNextWeek);
+      const slotLines = slots.map((s, idx) => `*${idx + 1}.* ${s.label}`).join('\n');
+      return {
+        handled: true,
+        reply: `Atendemos reuniones de *lunes a viernes* (09:00 a 18:00 hs UY). Aquí tienes los próximos horarios libres:\n${slotLines}\n\nResponde con *1*, *2*, *3* o *4* para confirmar al instante.`,
+        awaitingBookingSlot: true,
+        offeredSlots: slots,
+        booking: null,
+        isQualified: true,
+      };
+    }
+
+    const { monthLabel, groups } = await getWeekdaySlotsForMonth(
+      adminDb,
+      requestedWeekday.dayOfWeek,
+      requestedMonth
+    );
+
+    if (groups.length > 0) {
+      const lines = groups
+        .map((g, idx) => `*${idx + 1}.* ${g.dateLabel} — Horarios: ${g.hoursText} hs`)
+        .join('\n');
+      const offeredDefaults = groups.map((g) => g.defaultSlot);
+      return {
+        handled: true,
+        reply: `Estos son todos los *${requestedWeekday.plural} disponibles en ${monthLabel}* (hora Uruguay):\n${lines}\n\nResponde con la opción y hora que prefieras (ej. *"2 a las 15"* o *"el ${groups[0].day} a las 11"*, o solo *"1"* para el primer horario) y te la confirmo al instante.`,
+        awaitingBookingSlot: true,
+        offeredSlots: offeredDefaults,
+        booking: null,
+        isQualified: true,
+      };
+    }
+  }
+
+  // Case 3: Prospect asked for a specific month ("En enero cuando tenes?"), next week, or general availability
   const slots = await getAvailableSlots(adminDb, 4, requestedMonth, startNextWeek);
   const slotLines = slots.map((s, idx) => `*${idx + 1}.* ${s.label}`).join('\n');
   const scopeLabel = requestedMonth
-    ? `en *${requestedMonth.label}*`
+    ? `en ${requestedMonth.label}`
     : startNextWeek
-      ? 'para la *próxima semana*'
+      ? 'para la próxima semana'
       : 'próximos';
 
   return {
     handled: true,
-    reply: `¡Perfecto! Estos son los *horarios libres ${scopeLabel}* para una reunión de diagnóstico (30 min):\n${slotLines}\n\nResponde con *1*, *2*, *3* o *4* (o dime una fecha exacta, ej. *"15 de enero a las 11"*) y te confirmo la invitación de calendario al instante.`,
+    reply: `¡Perfecto! Estos son los *horarios libres ${scopeLabel}* para una reunión de diagnóstico (30 min):\n${slotLines}\n\nResponde con *1*, *2*, *3* o *4* (o dime un día puntual, ej. *"todos los jueves"* o *"15 de enero a las 11"*) y te confirmo la invitación al instante.`,
     awaitingBookingSlot: true,
     offeredSlots: slots,
     booking: null,

@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 
 const UY_OFFSET_MS = -3 * 60 * 60 * 1000; // America/Montevideo (UTC-3, no DST)
 const DAY_NAMES = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'];
+const DAY_PLURALS = ['domingos', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábados'];
 const MONTH_NAMES = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
 const MONTH_FULL_NAMES = [
   'enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio',
@@ -23,6 +24,18 @@ const MONTH_KEYWORDS = [
   { month: 10, words: ['noviembre', 'nov'] },
   { month: 11, words: ['diciembre', 'dic'] },
 ];
+
+const WEEKDAY_MAP = {
+  domingo: 0,
+  domingos: 0,
+  lunes: 1,
+  martes: 2,
+  miercoles: 3,
+  jueves: 4,
+  viernes: 5,
+  sabado: 6,
+  sabados: 6,
+};
 
 function normalizeStr(s) {
   return String(s || '')
@@ -53,6 +66,11 @@ export function formatSlotSpanish(dateUtc) {
   const hh = String(p.hour).padStart(2, '0');
   const mm = String(p.minute).padStart(2, '0');
   return `${DAY_NAMES[p.dayOfWeek]} ${p.day} ${MONTH_NAMES[p.month]} ${p.year} — ${hh}:${mm} hs (UY)`;
+}
+
+export function formatDateOnlySpanish(dateUtc) {
+  const p = toUruguayParts(dateUtc);
+  return `${DAY_NAMES[p.dayOfWeek]} ${p.day} ${MONTH_NAMES[p.month]} ${p.year}`;
 }
 
 export function toUruguayIso(dateUtc) {
@@ -118,6 +136,84 @@ export function parseRequestedMonth(rawText) {
   return null;
 }
 
+export function parseRequestedWeekday(rawText) {
+  const norm = normalizeStr(rawText);
+  for (const [name, dow] of Object.entries(WEEKDAY_MAP)) {
+    const re = new RegExp(`(^|\\s)${name}(\\b|$)`);
+    if (re.test(norm)) {
+      return {
+        dayOfWeek: dow,
+        singular: DAY_NAMES[dow].toLowerCase(),
+        plural: DAY_PLURALS[dow],
+      };
+    }
+  }
+  return null;
+}
+
+export async function getWeekdaySlotsForMonth(adminDb, dayOfWeek, targetYearMonth = null) {
+  const taken = await getBookedSlotKeys(adminDb);
+  const now = new Date();
+  const minStart = new Date(now.getTime() + 60 * 60 * 1000);
+  const baseParts = toUruguayParts(now);
+
+  const tryMonth = (year, month) => {
+    const dayGroups = [];
+    for (let day = 1; day <= 31; day += 1) {
+      const probe = fromUruguayParts(year, month, day, 12, 0);
+      const dp = toUruguayParts(probe);
+      if (dp.month !== month || dp.year !== year) break;
+      if (dp.dayOfWeek !== dayOfWeek) continue;
+      if (month === 0 && day === 1) continue; // Skip Jan 1 holiday
+
+      const freeHours = [];
+      for (const hr of DEFAULT_HOURS_UY) {
+        const candidate = fromUruguayParts(year, month, day, hr, 0);
+        if (candidate.getTime() < minStart.getTime()) continue;
+        const key = makeSlotKey(candidate);
+        if (taken.has(key)) continue;
+        freeHours.push({
+          hour: hr,
+          slotKey: key,
+          startUtcIso: candidate.toISOString(),
+          startUyIso: toUruguayIso(candidate),
+          endUtcIso: new Date(candidate.getTime() + 30 * 60 * 1000).toISOString(),
+          label: formatSlotSpanish(candidate),
+        });
+      }
+
+      if (freeHours.length > 0) {
+        dayGroups.push({
+          year,
+          month,
+          day,
+          dateLabel: formatDateOnlySpanish(probe),
+          hoursText: freeHours.map((h) => `${String(h.hour).padStart(2, '0')}:00`).join(' · '),
+          defaultSlot: freeHours[0],
+          freeHours,
+        });
+      }
+    }
+    return dayGroups;
+  };
+
+  let year = targetYearMonth ? targetYearMonth.year : baseParts.year;
+  let month = targetYearMonth ? targetYearMonth.month : baseParts.month;
+  let groups = tryMonth(year, month);
+
+  // If no occurrences of that weekday remain in the current month (e.g. Dec 26 asking for Thursdays), automatically roll to next month!
+  if (groups.length === 0 && !targetYearMonth) {
+    month = (baseParts.month + 1) % 12;
+    year = baseParts.month === 11 ? baseParts.year + 1 : baseParts.year;
+    groups = tryMonth(year, month);
+  }
+
+  return {
+    monthLabel: `${MONTH_FULL_NAMES[month]} ${year}`,
+    groups,
+  };
+}
+
 export async function getAvailableSlots(adminDb, count = 4, targetYearMonth = null, startNextWeek = false) {
   const taken = await getBookedSlotKeys(adminDb);
   const now = new Date();
@@ -131,7 +227,6 @@ export async function getAvailableSlots(adminDb, count = 4, targetYearMonth = nu
   if (targetYearMonth) {
     startYear = targetYearMonth.year;
     startMonth = targetYearMonth.month;
-    // Skip Jan 1 New Year holiday if starting in January
     startDay = targetYearMonth.month === 0 ? 2 : 1;
     if (startYear === baseParts.year && startMonth === baseParts.month) {
       startDay = Math.max(startDay, baseParts.day);
@@ -148,9 +243,8 @@ export async function getAvailableSlots(adminDb, count = 4, targetYearMonth = nu
     if (targetYearMonth && (dp.month !== targetYearMonth.month || dp.year !== targetYearMonth.year)) {
       break;
     }
-    if (dp.dayOfWeek === 0 || dp.dayOfWeek === 6) continue; // Mon-Fri business hours
+    if (dp.dayOfWeek === 0 || dp.dayOfWeek === 6) continue;
 
-    // Spread slots across days when proposing a whole month so user gets variety of dates
     const hoursToCheck = targetYearMonth ? [10, 15] : DEFAULT_HOURS_UY;
     for (const hr of hoursToCheck) {
       const candidate = fromUruguayParts(dp.year, dp.month, dp.day, hr, 0);
@@ -170,18 +264,9 @@ export async function getAvailableSlots(adminDb, count = 4, targetYearMonth = nu
   return slots;
 }
 
-const WEEKDAY_MAP = {
-  domingo: 0,
-  lunes: 1,
-  martes: 2,
-  miercoles: 3,
-  jueves: 4,
-  viernes: 5,
-  sabado: 6,
-};
-
-function parseHourMinute(norm) {
-  const hourMatch = norm.match(/(?:a las|las|@)\s*(\d{1,2})(?::(\d{2}))?\s*(am|pm|hs|h|horas)?\b/) ||
+export function parseHourMinute(norm) {
+  const hourMatch =
+    norm.match(/(?:a las|las|@)\s*(\d{1,2})(?::(\d{2}))?\s*(am|pm|hs|h|horas)?\b/) ||
     norm.match(/\b(\d{1,2})(?::(\d{2}))?\s*(am|pm|hs|horas)\b/);
   if (!hourMatch) return { hasHour: false, hour: 11, minute: 0 };
   let hour = Number(hourMatch[1]);
@@ -196,16 +281,58 @@ function parseHourMinute(norm) {
 
 export function parseRequestedDateTime(rawText, offeredSlots = []) {
   const norm = normalizeStr(rawText).trim();
+  const { hasHour, hour, minute } = parseHourMinute(norm);
 
-  // 1. Numbered pick ("1", "2", "3", "4", "opcion 2", "el 1")
+  // 1. Numbered pick ("1", "2", "3", "4", "2 a las 15", "opcion 2 a las 11")
   if (Array.isArray(offeredSlots) && offeredSlots.length > 0) {
-    const pickMatch = norm.match(/^(?:opcion|el|la|numero|#)?\s*([1-4])(?:\b|$)/);
+    const pickMatch = norm.match(/^(?:opcion|el|la|numero|#)?\s*([1-5])(?:\b|$)/);
     if (pickMatch) {
       const idx = Number(pickMatch[1]) - 1;
-      if (offeredSlots[idx]) {
+      const chosen = offeredSlots[idx];
+      if (chosen) {
+        if (hasHour && chosen.startUtcIso) {
+          const p = toUruguayParts(new Date(chosen.startUtcIso));
+          const adjusted = fromUruguayParts(p.year, p.month, p.day, hour, minute);
+          return {
+            matchedOffered: true,
+            slot: {
+              slotKey: makeSlotKey(adjusted),
+              startUtcIso: adjusted.toISOString(),
+              startUyIso: toUruguayIso(adjusted),
+              endUtcIso: new Date(adjusted.getTime() + 30 * 60 * 1000).toISOString(),
+              label: formatSlotSpanish(adjusted),
+            },
+          };
+        }
         return {
           matchedOffered: true,
-          slot: offeredSlots[idx],
+          slot: chosen,
+        };
+      }
+    }
+
+    // 1b. Day-of-month pick matching one of the offered dates (e.g. "el 14 a las 15" when Jueves 14 ene was offered)
+    const dayOnlyMatch = norm.match(/^(?:el\s+)?(\d{1,2})\b/);
+    if (dayOnlyMatch && !norm.includes('/') && !parseRequestedMonth(norm)) {
+      const pickedDay = Number(dayOnlyMatch[1]);
+      const matchedDaySlot = offeredSlots.find((s) => {
+        if (!s?.startUtcIso) return false;
+        return toUruguayParts(new Date(s.startUtcIso)).day === pickedDay;
+      });
+      if (matchedDaySlot) {
+        const p = toUruguayParts(new Date(matchedDaySlot.startUtcIso));
+        const finalHour = hasHour ? hour : p.hour;
+        const finalMin = hasHour ? minute : p.minute;
+        const adjusted = fromUruguayParts(p.year, p.month, p.day, finalHour, finalMin);
+        return {
+          matchedOffered: true,
+          slot: {
+            slotKey: makeSlotKey(adjusted),
+            startUtcIso: adjusted.toISOString(),
+            startUyIso: toUruguayIso(adjusted),
+            endUtcIso: new Date(adjusted.getTime() + 30 * 60 * 1000).toISOString(),
+            label: formatSlotSpanish(adjusted),
+          },
         };
       }
     }
@@ -213,10 +340,11 @@ export function parseRequestedDateTime(rawText, offeredSlots = []) {
 
   const now = new Date();
   const bp = toUruguayParts(now);
-  const { hour, minute } = parseHourMinute(norm);
 
   // 2. Explicit Spanish date with month name: "15 de enero a las 11", "el 4 de febrero"
-  const explicitMonthDate = norm.match(/\b(\d{1,2})\s*(?:de\s+)?(enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|setiembre|octubre|noviembre|diciembre)\b/);
+  const explicitMonthDate = norm.match(
+    /\b(\d{1,2})\s*(?:de\s+)?(enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|setiembre|octubre|noviembre|diciembre)\b/
+  );
   if (explicitMonthDate) {
     const day = Number(explicitMonthDate[1]);
     const monthInfo = parseRequestedMonth(explicitMonthDate[2]);
@@ -261,7 +389,7 @@ export function parseRequestedDateTime(rawText, offeredSlots = []) {
     }
   }
 
-  // 4. Relative day or weekday: "hoy", "mañana", "lunes a las 11"
+  // 4. Relative day ("hoy", "mañana") OR specific weekday WITH explicit hour ("jueves a las 15")
   let targetDayOffset = null;
   let targetWeekday = null;
 
@@ -271,13 +399,11 @@ export function parseRequestedDateTime(rawText, offeredSlots = []) {
     targetDayOffset = 2;
   } else if (norm.includes('manana')) {
     targetDayOffset = 1;
-  } else {
-    for (const [name, dow] of Object.entries(WEEKDAY_MAP)) {
-      if (norm.includes(name)) {
-        targetWeekday = dow;
-        break;
-      }
-    }
+  } else if (hasHour) {
+    // Only auto-book a single weekday immediately when the user ALSO specified an hour ("jueves a las 15").
+    // If they just said "para los jueves" / "qué jueves tenés" without an hour, return null so we list all Thursdays of the month!
+    const wd = parseRequestedWeekday(norm);
+    if (wd) targetWeekday = wd.dayOfWeek;
   }
 
   if (targetDayOffset === null && targetWeekday === null) {
