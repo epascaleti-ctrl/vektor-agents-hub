@@ -1,0 +1,139 @@
+import express from 'express';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { initializeApp, getApps } from 'firebase-admin/app';
+import { getAuth } from 'firebase-admin/auth';
+import { getFirestore } from 'firebase-admin/firestore';
+import { CATALOG_SEED } from './shared/catalogData.js';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+const BOOTSTRAP_ADMIN_EMAIL = 'epascaleti@gmail.com';
+
+const configPath = path.join(__dirname, 'firebase-applet-config.json');
+const firebaseConfig = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+
+let adminDb = null;
+let adminAuth = null;
+let catalogSeeded = false;
+
+try {
+  const adminApp =
+    getApps().length > 0
+      ? getApps()[0]
+      : initializeApp({ projectId: firebaseConfig.projectId });
+  adminDb = getFirestore(adminApp, firebaseConfig.firestoreDatabaseId);
+  adminAuth = getAuth(adminApp);
+} catch (err) {
+  console.warn('[Vektor Agents] Firebase Admin init skipped:', err.message);
+}
+
+async function ensureCatalogSeeded(forceOverwrite = false) {
+  if (!adminDb) return { seeded: false, count: 0, reason: 'admin_unavailable' };
+  const col = adminDb.collection('agents');
+  const existingSnap = await col.get();
+  const existingIds = new Set(existingSnap.docs.map((d) => d.id));
+
+  if (!forceOverwrite && existingIds.size >= CATALOG_SEED.length) {
+    catalogSeeded = true;
+    return { seeded: true, count: existingIds.size, added: 0 };
+  }
+
+  const batch = adminDb.batch();
+  let added = 0;
+  for (const item of CATALOG_SEED) {
+    if (forceOverwrite || !existingIds.has(item.slug)) {
+      batch.set(col.doc(item.slug), {
+        ...item,
+        updatedAt: new Date().toISOString(),
+      });
+      added += 1;
+    }
+  }
+  if (added > 0) {
+    await batch.commit();
+  }
+  catalogSeeded = true;
+  return { seeded: true, count: Math.max(existingIds.size, CATALOG_SEED.length), added };
+}
+
+async function verifyAdminRequest(req) {
+  if (!adminAuth || !adminDb) {
+    const err = new Error('Servicios administrativos no disponibles en este entorno.');
+    err.status = 503;
+    throw err;
+  }
+  const authHeader = req.headers.authorization || '';
+  if (!authHeader.startsWith('Bearer ')) {
+    const err = new Error('Token de autorización requerido.');
+    err.status = 401;
+    throw err;
+  }
+  const idToken = authHeader.slice('Bearer '.length).trim();
+  const decoded = await adminAuth.verifyIdToken(idToken);
+  const isBootstrapAdmin =
+    decoded.email === BOOTSTRAP_ADMIN_EMAIL && decoded.email_verified === true;
+  if (isBootstrapAdmin) {
+    return decoded;
+  }
+  const userDoc = await adminDb.collection('users').doc(decoded.uid).get();
+  if (userDoc.exists && userDoc.data()?.role === 'admin') {
+    return decoded;
+  }
+  const err = new Error('Acceso restringido a cuentas administradoras.');
+  err.status = 403;
+  throw err;
+}
+
+const app = express();
+app.use(express.json({ limit: '256kb' }));
+
+app.get('/api/health', (_req, res) => {
+  res.json({
+    status: 'ok',
+    service: 'vektor-agents-hub',
+    catalogSeeded,
+    timestamp: new Date().toISOString(),
+  });
+});
+
+app.post('/api/admin/seed-catalog', async (req, res) => {
+  try {
+    await verifyAdminRequest(req);
+    const force = req.body?.force === true;
+    const result = await ensureCatalogSeeded(force);
+    res.json({ ok: true, ...result });
+  } catch (err) {
+    const status = err.status || 500;
+    res.status(status).json({ error: err.message || 'Error al sincronizar el catálogo.' });
+  }
+});
+
+const distDir = path.join(__dirname, 'dist');
+if (fs.existsSync(distDir)) {
+  app.use(express.static(distDir, { maxAge: '1h', index: false }));
+  app.get('*', (req, res, next) => {
+    if (req.path.startsWith('/api/')) return next();
+    res.sendFile(path.join(distDir, 'index.html'));
+  });
+}
+
+const port = Number(process.env.PORT) || 8080;
+const host = process.env.K_SERVICE ? '0.0.0.0' : '127.0.0.1';
+
+app.listen(port, host, () => {
+  console.log(`Vektor Agents listening on http://localhost:${port}`);
+  ensureCatalogSeeded(false)
+    .then((res) => {
+      if (res.seeded) {
+        console.log(
+          `[Vektor Agents] Catalog verified (${res.count} verticals, ${res.added} added).`
+        );
+      }
+    })
+    .catch((err) => {
+      console.warn('[Vektor Agents] Deferred catalog seed notice:', err.message);
+    });
+});

@@ -1,0 +1,705 @@
+import { useEffect, useState } from 'react';
+import { onAuthStateChanged, type User } from 'firebase/auth';
+import {
+  BriefcaseBusiness,
+  Calculator,
+  FileSpreadsheet,
+  LayoutGrid,
+  LogIn,
+  LogOut,
+  Play,
+  ShieldCheck,
+} from 'lucide-react';
+import { CATALOG_SEED } from '../shared/catalogData.js';
+import {
+  auth,
+  getStandaloneUrl,
+  isEmbeddedPreview,
+  signInWithGoogle,
+  signOutUser,
+} from './lib/firebase';
+import {
+  adminSeedCatalogClient,
+  adminUpdateAgent,
+  adminUpdateProposal,
+  createCommercialProposal,
+  deleteCommercialProposal,
+  deleteDemoRun,
+  deleteRoiQuote,
+  isBootstrapAdmin,
+  saveDemoRun,
+  saveRoiQuote,
+  subscribeAgents,
+  subscribeAllProposals,
+  subscribeAllQuotes,
+  subscribeMyDemoRuns,
+  subscribeMyProposals,
+  subscribeMyQuotes,
+  syncUserProfile,
+  updateClientProposalNotes,
+} from './lib/firestoreService';
+import { CatalogSection } from './components/CatalogSection';
+import { RoiCalculator } from './components/RoiCalculator';
+import { DemoLab } from './components/DemoLab';
+import {
+  ProposalForm,
+  type ProposalPrefill,
+} from './components/ProposalForm';
+import { ClientPortal } from './components/ClientPortal';
+import { AdminCrm } from './components/AdminCrm';
+import type {
+  ActiveTab,
+  AgentSolution,
+  AgentStatus,
+  CommercialProposal,
+  DemoRun,
+  ProposalStatus,
+  QuoteTier,
+  RoiQuote,
+} from './types';
+
+interface BannerNotice {
+  kind: 'success' | 'warning' | 'error';
+  text: string;
+  standaloneUrl?: string;
+}
+
+export function App() {
+  const [activeTab, setActiveTab] = useState<ActiveTab>('catalogo');
+  const [user, setUser] = useState<User | null>(null);
+  const [isAdmin, setIsAdmin] = useState(false);
+
+  const [agents, setAgents] = useState<AgentSolution[]>(
+    CATALOG_SEED as AgentSolution[]
+  );
+  const [myQuotes, setMyQuotes] = useState<RoiQuote[]>([]);
+  const [myProposals, setMyProposals] = useState<CommercialProposal[]>([]);
+  const [myDemoRuns, setMyDemoRuns] = useState<DemoRun[]>([]);
+
+  const [allProposals, setAllProposals] = useState<CommercialProposal[]>([]);
+  const [allQuotes, setAllQuotes] = useState<RoiQuote[]>([]);
+
+  const [calcAgentSlug, setCalcAgentSlug] = useState(CATALOG_SEED[0].slug);
+  const [demoAgentSlug, setDemoAgentSlug] = useState(CATALOG_SEED[0].slug);
+  const [proposalPrefill, setProposalPrefill] =
+    useState<ProposalPrefill | null>(null);
+  const [banner, setBanner] = useState<BannerNotice | null>(null);
+
+  // Public catalog listener
+  useEffect(() => {
+    const unsub = subscribeAgents(
+      (rows) => {
+        if (rows.length > 0) {
+          setAgents(rows);
+        }
+      },
+      (err) => {
+        console.warn('Catalog listener notice:', err);
+      }
+    );
+    return () => unsub();
+  }, []);
+
+  // Auth-gated private & admin listeners
+  useEffect(() => {
+    let unsubQuotes: (() => void) | null = null;
+    let unsubProposals: (() => void) | null = null;
+    let unsubDemos: (() => void) | null = null;
+    let unsubAdminProposals: (() => void) | null = null;
+    let unsubAdminQuotes: (() => void) | null = null;
+
+    const cleanup = () => {
+      unsubQuotes?.();
+      unsubProposals?.();
+      unsubDemos?.();
+      unsubAdminProposals?.();
+      unsubAdminQuotes?.();
+      unsubQuotes = null;
+      unsubProposals = null;
+      unsubDemos = null;
+      unsubAdminProposals = null;
+      unsubAdminQuotes = null;
+    };
+
+    const unsubAuth = onAuthStateChanged(auth, async (nextUser) => {
+      cleanup();
+      setUser(nextUser);
+
+      if (!nextUser) {
+        setIsAdmin(false);
+        setMyQuotes([]);
+        setMyProposals([]);
+        setMyDemoRuns([]);
+        setAllProposals([]);
+        setAllQuotes([]);
+        return;
+      }
+
+      let adminFlag = isBootstrapAdmin(nextUser);
+      try {
+        const profile = await syncUserProfile(nextUser);
+        adminFlag = adminFlag || profile.role === 'admin';
+      } catch (err) {
+        console.warn('Profile sync error:', err);
+      }
+      setIsAdmin(adminFlag);
+
+      unsubQuotes = subscribeMyQuotes(nextUser.uid, setMyQuotes, (err) =>
+        setBanner({
+          kind: 'error',
+          text:
+            err instanceof Error
+              ? err.message
+              : 'No se pudieron cargar tus cotizaciones.',
+        })
+      );
+      unsubProposals = subscribeMyProposals(
+        nextUser.uid,
+        setMyProposals,
+        (err) =>
+          setBanner({
+            kind: 'error',
+            text:
+              err instanceof Error
+                ? err.message
+                : 'No se pudieron cargar tus propuestas.',
+          })
+      );
+      unsubDemos = subscribeMyDemoRuns(nextUser.uid, setMyDemoRuns, (err) =>
+        setBanner({
+          kind: 'error',
+          text:
+            err instanceof Error
+              ? err.message
+              : 'No se pudo cargar el historial de demos.',
+        })
+      );
+
+      if (adminFlag) {
+        unsubAdminProposals = subscribeAllProposals(setAllProposals, (err) =>
+          console.warn('Admin proposals listener:', err)
+        );
+        unsubAdminQuotes = subscribeAllQuotes(setAllQuotes, (err) =>
+          console.warn('Admin quotes listener:', err)
+        );
+      }
+    });
+
+    return () => {
+      cleanup();
+      unsubAuth();
+    };
+  }, []);
+
+  async function ensureSignedIn(): Promise<User | null> {
+    if (auth.currentUser) return auth.currentUser;
+    const outcome = await signInWithGoogle();
+    if (outcome.user) {
+      setBanner({
+        kind: 'success',
+        text: `Sesión iniciada como ${outcome.user.email}.`,
+      });
+      return outcome.user;
+    }
+    if (outcome.needsStandaloneWindow) {
+      setBanner({
+        kind: 'warning',
+        text: 'El inicio de sesión con Google requiere abrir la ventana completa del navegador.',
+        standaloneUrl: outcome.standaloneUrl || getStandaloneUrl(),
+      });
+    } else if (outcome.errorCode) {
+      setBanner({
+        kind: 'error',
+        text: `No se pudo completar el inicio de sesión (${outcome.errorCode}).`,
+      });
+    }
+    return null;
+  }
+
+  async function handleSignInClick() {
+    await ensureSignedIn();
+  }
+
+  async function handleSignOutClick() {
+    await signOutUser();
+    setBanner({ kind: 'success', text: 'Sesión cerrada correctamente.' });
+  }
+
+  async function handleSaveQuote(payload: {
+    agentId: string;
+    agentName: string;
+    companyName: string;
+    monthlyVolume: number;
+    currentMonthlyCostUsd: number;
+    pricingTier: QuoteTier;
+    estimatedMonthlyPriceUsd: number;
+    projectedMonthlySavingsUsd: number;
+    projectedAnnualRoiPct: number;
+    paybackWeeks: number;
+  }): Promise<string | null> {
+    const activeUser = await ensureSignedIn();
+    if (!activeUser) return null;
+    try {
+      const id = await saveRoiQuote(activeUser, payload);
+      setBanner({
+        kind: 'success',
+        text: `Cotización guardada para ${payload.agentName}. Puedes revisarla en Mi Portal.`,
+      });
+      return id;
+    } catch (err) {
+      setBanner({
+        kind: 'error',
+        text:
+          err instanceof Error
+            ? err.message
+            : 'No se pudo guardar la cotización.',
+      });
+      return null;
+    }
+  }
+
+  async function handleSaveDemoRun(payload: {
+    agentId: string;
+    agentName: string;
+    inputScenario: string;
+    outputSummary: string;
+    estimatedImpactUsd: number;
+    confidencePct: number;
+    latencyMs: number;
+  }): Promise<boolean> {
+    const activeUser = await ensureSignedIn();
+    if (!activeUser) return false;
+    try {
+      await saveDemoRun(activeUser, payload);
+      setBanner({
+        kind: 'success',
+        text: `Ejecución de ${payload.agentName} guardada en tu portal.`,
+      });
+      return true;
+    } catch (err) {
+      setBanner({
+        kind: 'error',
+        text:
+          err instanceof Error
+            ? err.message
+            : 'No se pudo guardar la simulación.',
+      });
+      return false;
+    }
+  }
+
+  async function handleSubmitProposal(payload: {
+    contactName: string;
+    contactEmail: string;
+    companyName: string;
+    companySize: '1-10' | '11-50' | '51-250' | '250+';
+    country: string;
+    selectedAgentIds: string[];
+    pricingPreference: 'por_resultado' | 'suscripcion' | 'hibrido' | 'enterprise';
+    estimatedBudgetUsd: number;
+    projectedSavingsUsd: number;
+    notes: string;
+    quoteId?: string;
+  }): Promise<string | null> {
+    const activeUser = await ensureSignedIn();
+    if (!activeUser) return null;
+    try {
+      const id = await createCommercialProposal(activeUser, payload);
+      setBanner({
+        kind: 'success',
+        text: `Propuesta comercial registrada para ${payload.companyName}.`,
+      });
+      return id;
+    } catch (err) {
+      setBanner({
+        kind: 'error',
+        text:
+          err instanceof Error
+            ? err.message
+            : 'No se pudo registrar la solicitud.',
+      });
+      return null;
+    }
+  }
+
+  async function handleAdminUpdateProposal(
+    id: string,
+    status: ProposalStatus,
+    adminNotes: string
+  ) {
+    try {
+      await adminUpdateProposal(id, status, adminNotes);
+      setBanner({ kind: 'success', text: 'Estado de propuesta actualizado.' });
+    } catch (err) {
+      setBanner({
+        kind: 'error',
+        text:
+          err instanceof Error
+            ? err.message
+            : 'Error al actualizar la propuesta.',
+      });
+    }
+  }
+
+  async function handleAdminUpdateAgent(
+    slug: string,
+    updates: {
+      baseMonthlyUsd: number;
+      unitPriceUsd: number;
+      pricingLabel: string;
+      status: AgentStatus;
+    }
+  ) {
+    try {
+      await adminUpdateAgent(slug, updates);
+      setBanner({
+        kind: 'success',
+        text: 'Tarifa y estado actualizados en el catálogo comercial.',
+      });
+    } catch (err) {
+      setBanner({
+        kind: 'error',
+        text:
+          err instanceof Error
+            ? err.message
+            : 'Error al actualizar el catálogo.',
+      });
+    }
+  }
+
+  async function handleAdminSeedCatalog() {
+    try {
+      await adminSeedCatalogClient(CATALOG_SEED as AgentSolution[]);
+      setBanner({
+        kind: 'success',
+        text: 'Catálogo base de las 10 verticales sincronizado correctamente.',
+      });
+    } catch (err) {
+      setBanner({
+        kind: 'error',
+        text:
+          err instanceof Error
+            ? err.message
+            : 'No se pudo sincronizar el catálogo.',
+      });
+    }
+  }
+
+  const standaloneFallbackHref = getStandaloneUrl();
+
+  return (
+    <>
+      <header className="topbar">
+        <div className="topbar-inner">
+          <button
+            type="button"
+            className="brand"
+            onClick={() => setActiveTab('catalogo')}
+          >
+            <span className="brand-mark">VK</span>
+            <span>
+              <span className="brand-name">Vektor Agents</span>
+              <span className="brand-sub">Comercialización IA · 2027</span>
+            </span>
+          </button>
+
+          <nav className="nav-links" aria-label="Navegación principal">
+            <button
+              id="nav-catalogo"
+              type="button"
+              className={`nav-btn ${activeTab === 'catalogo' ? 'active' : ''}`}
+              onClick={() => setActiveTab('catalogo')}
+            >
+              <LayoutGrid size={15} />
+              Catálogo
+              <span className="nav-count">{agents.length}</span>
+            </button>
+            <button
+              id="nav-calculadora"
+              type="button"
+              className={`nav-btn ${activeTab === 'calculadora' ? 'active' : ''}`}
+              onClick={() => setActiveTab('calculadora')}
+            >
+              <Calculator size={15} />
+              Calculadora ROI
+            </button>
+            <button
+              id="nav-demos"
+              type="button"
+              className={`nav-btn ${activeTab === 'demos' ? 'active' : ''}`}
+              onClick={() => setActiveTab('demos')}
+            >
+              <Play size={15} />
+              Demos
+            </button>
+            <button
+              id="nav-propuesta"
+              type="button"
+              className={`nav-btn ${activeTab === 'propuesta' ? 'active' : ''}`}
+              onClick={() => setActiveTab('propuesta')}
+            >
+              <FileSpreadsheet size={15} />
+              Propuesta
+            </button>
+            <button
+              id="nav-portal"
+              type="button"
+              className={`nav-btn ${activeTab === 'portal' ? 'active' : ''}`}
+              onClick={() => setActiveTab('portal')}
+            >
+              <BriefcaseBusiness size={15} />
+              Mi Portal
+              {user && myProposals.length + myQuotes.length > 0 && (
+                <span className="nav-count">
+                  {myProposals.length + myQuotes.length}
+                </span>
+              )}
+            </button>
+            <button
+              id="nav-admin"
+              type="button"
+              className={`nav-btn ${activeTab === 'admin' ? 'active' : ''}`}
+              onClick={() => setActiveTab('admin')}
+            >
+              <ShieldCheck size={15} />
+              CRM Admin
+            </button>
+          </nav>
+
+          <div className="auth-area">
+            {user ? (
+              <>
+                <div className="user-chip">
+                  <span className="user-avatar">
+                    {(user.displayName || user.email || 'U')
+                      .slice(0, 1)
+                      .toUpperCase()}
+                  </span>
+                  <span
+                    style={{
+                      maxWidth: 130,
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                      whiteSpace: 'nowrap',
+                    }}
+                  >
+                    {user.displayName || user.email}
+                  </span>
+                  <span className="role-tag">
+                    {isAdmin ? 'Admin' : 'Cliente'}
+                  </span>
+                </div>
+                <button
+                  id="btn-sign-out"
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  onClick={handleSignOutClick}
+                  title="Cerrar sesión"
+                >
+                  <LogOut size={15} />
+                </button>
+              </>
+            ) : (
+              <button
+                id="btn-sign-in"
+                type="button"
+                className="btn btn-primary btn-sm"
+                onClick={handleSignInClick}
+              >
+                <LogIn size={14} />
+                Sign in with Google
+              </button>
+            )}
+          </div>
+        </div>
+      </header>
+
+      <main className="main-shell">
+        {isEmbeddedPreview() && !user && (
+          <div className="banner banner-warning" role="status">
+            <span>
+              Vista previa embebida detectada. Para iniciar sesión con Google y
+              guardar cotizaciones o propuestas, abre la plataforma en una
+              pestaña independiente.
+            </span>
+            <a
+              href={standaloneFallbackHref}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              Open in Browser to Sign In
+            </a>
+          </div>
+        )}
+
+        {banner && (
+          <div
+            className={`banner banner-${banner.kind}`}
+            role={banner.kind === 'error' ? 'alert' : 'status'}
+          >
+            <span>
+              {banner.text}{' '}
+              {banner.standaloneUrl && (
+                <a
+                  href={banner.standaloneUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  Open in Browser to Sign In
+                </a>
+              )}
+            </span>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              onClick={() => setBanner(null)}
+            >
+              Cerrar
+            </button>
+          </div>
+        )}
+
+        {activeTab === 'catalogo' && (
+          <CatalogSection
+            agents={agents}
+            onOpenCalculator={(slug) => {
+              setCalcAgentSlug(slug);
+              setActiveTab('calculadora');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+            onOpenDemo={(slug) => {
+              setDemoAgentSlug(slug);
+              setActiveTab('demos');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+            onRequestProposal={(slug) => {
+              setProposalPrefill({ agentSlug: slug });
+              setActiveTab('propuesta');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+          />
+        )}
+
+        {activeTab === 'calculadora' && (
+          <RoiCalculator
+            agents={agents}
+            initialAgentSlug={calcAgentSlug}
+            onSaveQuote={handleSaveQuote}
+            onConvertToProposal={(prefill) => {
+              setProposalPrefill({
+                agentSlug: prefill.agentSlug,
+                companyName: prefill.companyName,
+                estimatedBudgetUsd: prefill.estimatedBudgetUsd,
+                projectedSavingsUsd: prefill.projectedSavingsUsd,
+                pricingPreference:
+                  prefill.pricingTier === 'resultado'
+                    ? 'por_resultado'
+                    : prefill.pricingTier === 'suscripcion'
+                      ? 'suscripcion'
+                      : 'enterprise',
+                quoteId: prefill.quoteId,
+              });
+              setActiveTab('propuesta');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+          />
+        )}
+
+        {activeTab === 'demos' && (
+          <DemoLab
+            agents={agents}
+            initialAgentSlug={demoAgentSlug}
+            onSaveDemoRun={handleSaveDemoRun}
+            onRequestProposal={(slug) => {
+              setProposalPrefill({ agentSlug: slug });
+              setActiveTab('propuesta');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+          />
+        )}
+
+        {activeTab === 'propuesta' && (
+          <ProposalForm
+            agents={agents}
+            defaultEmail={user?.email || ''}
+            defaultName={user?.displayName || ''}
+            prefill={proposalPrefill}
+            onSubmitProposal={handleSubmitProposal}
+            onGoToPortal={() => setActiveTab('portal')}
+          />
+        )}
+
+        {activeTab === 'portal' && (
+          <ClientPortal
+            user={user}
+            agents={agents}
+            quotes={myQuotes}
+            proposals={myProposals}
+            demoRuns={myDemoRuns}
+            onSignIn={handleSignInClick}
+            onDeleteQuote={async (id) => {
+              await deleteRoiQuote(id);
+              setBanner({ kind: 'success', text: 'Cotización eliminada.' });
+            }}
+            onDeleteProposal={async (id) => {
+              await deleteCommercialProposal(id);
+              setBanner({ kind: 'success', text: 'Solicitud eliminada.' });
+            }}
+            onUpdateProposalNotes={async (id, nextNotes) => {
+              await updateClientProposalNotes(id, nextNotes);
+              setBanner({ kind: 'success', text: 'Notas actualizadas.' });
+            }}
+            onDeleteDemoRun={async (id) => {
+              await deleteDemoRun(id);
+              setBanner({ kind: 'success', text: 'Simulación eliminada.' });
+            }}
+            onConvertQuoteToProposal={(q) => {
+              setProposalPrefill({
+                agentSlug: q.agentId,
+                companyName: q.companyName,
+                estimatedBudgetUsd: q.estimatedMonthlyPriceUsd,
+                projectedSavingsUsd: q.projectedMonthlySavingsUsd,
+                pricingPreference:
+                  q.pricingTier === 'resultado'
+                    ? 'por_resultado'
+                    : q.pricingTier === 'suscripcion'
+                      ? 'suscripcion'
+                      : 'enterprise',
+                quoteId: q.id,
+              });
+              setActiveTab('propuesta');
+            }}
+          />
+        )}
+
+        {activeTab === 'admin' && (
+          <AdminCrm
+            user={user}
+            isAdmin={isAdmin}
+            agents={agents}
+            proposals={allProposals}
+            quotes={allQuotes}
+            onSignIn={handleSignInClick}
+            onUpdateProposal={handleAdminUpdateProposal}
+            onUpdateAgent={handleAdminUpdateAgent}
+            onSeedCatalog={handleAdminSeedCatalog}
+          />
+        )}
+      </main>
+
+      <footer className="site-footer">
+        <div className="footer-inner">
+          <span>
+            <strong>Vektor Agents</strong> · Plataforma comercial B2B de agentes
+            autónomos con precios atados a resultados.
+          </span>
+          <span className="mono" style={{ fontSize: 12 }}>
+            LATAM · España · Tarifas en USD
+          </span>
+        </div>
+      </footer>
+    </>
+  );
+}
+
+export default App;

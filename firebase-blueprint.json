@@ -1,0 +1,409 @@
+{
+  "entities": {
+    "AgentSolution": {
+      "title": "Solución de Agente IA",
+      "description": "Catálogo comercial de las 10 verticales de monetización con agentes de IA.",
+      "type": "object",
+      "properties": {
+        "slug": {
+          "type": "string",
+          "description": "Identificador único de la solución",
+          "maxLength": 64,
+          "pattern": "^[a-z0-9-]+$"
+        },
+        "order": {
+          "type": "integer",
+          "description": "Número de orden en el catálogo (1 a 10)"
+        },
+        "name": {
+          "type": "string",
+          "description": "Nombre comercial de la solución",
+          "maxLength": 120
+        },
+        "category": {
+          "type": "string",
+          "description": "Categoría de negocio",
+          "enum": [
+            "Finanzas y Banca",
+            "Comercial y Crecimiento",
+            "Operaciones y Compras",
+            "Infraestructura y Seguridad"
+          ]
+        },
+        "tagline": {
+          "type": "string",
+          "description": "Resumen ejecutivo de valor",
+          "maxLength": 220
+        },
+        "description": {
+          "type": "string",
+          "description": "Descripción completa de la oportunidad comercial",
+          "maxLength": 1200
+        },
+        "marketSignal": {
+          "type": "string",
+          "description": "Dato de respaldo de mercado (Oracle, Deloitte, Morgan Stanley, etc.)",
+          "maxLength": 280
+        },
+        "pricingModel": {
+          "type": "string",
+          "description": "Tipo de modelo de monetización",
+          "maxLength": 80
+        },
+        "pricingLabel": {
+          "type": "string",
+          "description": "Descripción corta del esquema de cobro",
+          "maxLength": 140
+        },
+        "baseMonthlyUsd": {
+          "type": "number",
+          "description": "Tarifa base mensual en USD"
+        },
+        "unitMetricLabel": {
+          "type": "string",
+          "description": "Unidad de cobro o volumen medible",
+          "maxLength": 100
+        },
+        "unitPriceUsd": {
+          "type": "number",
+          "description": "Precio unitario por evento, documento, lead o agente protegido en USD"
+        },
+        "avgRoiMultiplier": {
+          "type": "number",
+          "description": "Multiplicador de retorno estimado"
+        },
+        "implementationWeeks": {
+          "type": "integer",
+          "description": "Semanas estimadas de despliegue"
+        },
+        "deliverables": {
+          "type": "array",
+          "description": "Lista de entregables técnicos y operativos"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["active", "featured", "paused"]
+        },
+        "updatedAt": {
+          "type": "string",
+          "description": "Marca de tiempo ISO de última actualización",
+          "maxLength": 40
+        }
+      },
+      "required": [
+        "slug",
+        "order",
+        "name",
+        "category",
+        "tagline",
+        "description",
+        "marketSignal",
+        "pricingModel",
+        "pricingLabel",
+        "baseMonthlyUsd",
+        "unitMetricLabel",
+        "unitPriceUsd",
+        "avgRoiMultiplier",
+        "implementationWeeks",
+        "deliverables",
+        "status",
+        "updatedAt"
+      ]
+    },
+    "RoiQuote": {
+      "title": "Cotización ROI",
+      "description": "Simulación financiera y cotización por resultados guardada por un usuario.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "UID del propietario",
+          "maxLength": 128
+        },
+        "ownerEmail": {
+          "type": "string",
+          "description": "Correo electrónico del propietario",
+          "maxLength": 160
+        },
+        "ownerName": {
+          "type": "string",
+          "description": "Nombre del propietario",
+          "maxLength": 120
+        },
+        "agentId": {
+          "type": "string",
+          "description": "Slug de la solución cotizada",
+          "maxLength": 64
+        },
+        "agentName": {
+          "type": "string",
+          "description": "Nombre de la solución cotizada",
+          "maxLength": 120
+        },
+        "companyName": {
+          "type": "string",
+          "description": "Empresa del cliente",
+          "maxLength": 120
+        },
+        "monthlyVolume": {
+          "type": "number",
+          "description": "Volumen mensual de unidades"
+        },
+        "currentMonthlyCostUsd": {
+          "type": "number",
+          "description": "Costo operativo mensual actual en USD"
+        },
+        "pricingTier": {
+          "type": "string",
+          "enum": ["resultado", "suscripcion", "enterprise"]
+        },
+        "estimatedMonthlyPriceUsd": {
+          "type": "number",
+          "description": "Precio mensual estimado en USD"
+        },
+        "projectedMonthlySavingsUsd": {
+          "type": "number",
+          "description": "Ahorro o valor neto mensual proyectado en USD"
+        },
+        "projectedAnnualRoiPct": {
+          "type": "number",
+          "description": "Retorno sobre la inversión anual proyectado (%)"
+        },
+        "paybackWeeks": {
+          "type": "number",
+          "description": "Semanas estimadas de retorno de inversión"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["borrador", "enviada", "aprobada"]
+        },
+        "createdAt": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "updatedAt": {
+          "type": "string",
+          "maxLength": 40
+        }
+      },
+      "required": [
+        "ownerId",
+        "ownerEmail",
+        "ownerName",
+        "agentId",
+        "agentName",
+        "companyName",
+        "monthlyVolume",
+        "currentMonthlyCostUsd",
+        "pricingTier",
+        "estimatedMonthlyPriceUsd",
+        "projectedMonthlySavingsUsd",
+        "projectedAnnualRoiPct",
+        "paybackWeeks",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CommercialProposal": {
+      "title": "Propuesta Comercial / Lead",
+      "description": "Solicitud comercial de implementación de uno o más agentes de IA.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "contactName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "contactEmail": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "companyName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "companySize": {
+          "type": "string",
+          "enum": ["1-10", "11-50", "51-250", "250+"]
+        },
+        "country": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "selectedAgentIds": {
+          "type": "array",
+          "description": "Lista de slugs de soluciones seleccionadas (1 a 10)"
+        },
+        "pricingPreference": {
+          "type": "string",
+          "enum": ["por_resultado", "suscripcion", "hibrido", "enterprise"]
+        },
+        "estimatedBudgetUsd": {
+          "type": "number",
+          "description": "Presupuesto mensual estimado en USD"
+        },
+        "projectedSavingsUsd": {
+          "type": "number",
+          "description": "Impacto económico proyectado mensual en USD"
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "nuevo",
+            "calificado",
+            "propuesta_enviada",
+            "negociacion",
+            "ganado",
+            "archivado"
+          ]
+        },
+        "adminNotes": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "quoteId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "updatedAt": {
+          "type": "string",
+          "maxLength": 40
+        }
+      },
+      "required": [
+        "ownerId",
+        "contactName",
+        "contactEmail",
+        "companyName",
+        "companySize",
+        "country",
+        "selectedAgentIds",
+        "pricingPreference",
+        "estimatedBudgetUsd",
+        "projectedSavingsUsd",
+        "notes",
+        "status",
+        "adminNotes",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "DemoRun": {
+      "title": "Ejecución de Demo Interactiva",
+      "description": "Registro persistido de una simulación ejecutada en el laboratorio de demos.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "agentId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "agentName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "inputScenario": {
+          "type": "string",
+          "maxLength": 600
+        },
+        "outputSummary": {
+          "type": "string",
+          "maxLength": 1500
+        },
+        "estimatedImpactUsd": {
+          "type": "number"
+        },
+        "confidencePct": {
+          "type": "number"
+        },
+        "latencyMs": {
+          "type": "integer"
+        },
+        "createdAt": {
+          "type": "string",
+          "maxLength": 40
+        }
+      },
+      "required": [
+        "ownerId",
+        "agentId",
+        "agentName",
+        "inputScenario",
+        "outputSummary",
+        "estimatedImpactUsd",
+        "confidencePct",
+        "latencyMs",
+        "createdAt"
+      ]
+    },
+    "UserProfile": {
+      "title": "Perfil de Usuario",
+      "description": "Perfil básico y rol de acceso en la plataforma.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "email": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "role": {
+          "type": "string",
+          "enum": ["client", "admin"]
+        },
+        "createdAt": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "lastLoginAt": {
+          "type": "string",
+          "maxLength": 40
+        }
+      },
+      "required": ["uid", "email", "displayName", "role", "createdAt", "lastLoginAt"]
+    }
+  },
+  "firestore": {
+    "/agents/{agentId}": {
+      "schema": "AgentSolution",
+      "description": "Catálogo público de las 10 soluciones de agentes IA, administrable solo por equipo admin"
+    },
+    "/quotes/{quoteId}": {
+      "schema": "RoiQuote",
+      "description": "Cotizaciones ROI generadas por usuarios autenticados y visibles para su dueño y admins"
+    },
+    "/proposals/{proposalId}": {
+      "schema": "CommercialProposal",
+      "description": "Leads y solicitudes de propuesta comercial con seguimiento en el CRM"
+    },
+    "/demoRuns/{runId}": {
+      "schema": "DemoRun",
+      "description": "Historial inmutable de pruebas interactivas guardadas por cada cliente"
+    },
+    "/users/{userId}": {
+      "schema": "UserProfile",
+      "description": "Perfiles y roles de acceso (cliente o administrador)"
+    }
+  }
+}

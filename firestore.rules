@@ -1,0 +1,423 @@
+rules_version = '2';
+
+// Assumed Data Model:
+// - Collection agents (ID: slug matching ^[a-z0-9-]+$) ->
+//     slug: string (required, 2..64, == docId), order: int (1..100), name: string (1..120),
+//     category: string (enum), tagline: string (1..220), description: string (1..1200),
+//     marketSignal: string (1..280), pricingModel: string (1..80), pricingLabel: string (1..140),
+//     baseMonthlyUsd: number (0..1000000), unitMetricLabel: string (1..100),
+//     unitPriceUsd: number (0..100000), avgRoiMultiplier: number (0..100),
+//     implementationWeeks: int (1..52), deliverables: list of 1..12 strings (each 1..220 chars),
+//     status: string (active|featured|paused), updatedAt: string (10..40)
+// - Collection quotes (ID: auto) ->
+//     ownerId: string (required, immutable, == auth.uid on create), ownerEmail: string (required, immutable),
+//     ownerName: string (1..120, immutable), agentId: string (1..64), agentName: string (1..120),
+//     companyName: string (1..120), monthlyVolume: number (1..1000000),
+//     currentMonthlyCostUsd: number (0..10000000), pricingTier: string (resultado|suscripcion|enterprise),
+//     estimatedMonthlyPriceUsd: number (0..10000000), projectedMonthlySavingsUsd: number (0..10000000),
+//     projectedAnnualRoiPct: number (0..100000), paybackWeeks: number (1..520),
+//     status: string (borrador|enviada|aprobada; borrador on create), createdAt: string (immutable), updatedAt: string
+// - Collection proposals (ID: auto) ->
+//     ownerId: string (required, immutable, == auth.uid on create), contactName: string (1..120),
+//     contactEmail: string (valid email, <= 160), companyName: string (1..120),
+//     companySize: string (1-10|11-50|51-250|250+), country: string (1..80),
+//     selectedAgentIds: list of 1..10 unique slugs (each 2..64 chars matching ^[a-z0-9-]+$),
+//     pricingPreference: string (por_resultado|suscripcion|hibrido|enterprise),
+//     estimatedBudgetUsd: number (0..10000000), projectedSavingsUsd: number (0..10000000),
+//     notes: string (0..2000), status: string (nuevo on create; nuevo|calificado|propuesta_enviada|negociacion|ganado|archivado),
+//     adminNotes: string ("" on create; 0..2000), quoteId: string (optional, immutable, verified owned /quotes/{quoteId}),
+//     createdAt: string (immutable), updatedAt: string
+// - Collection demoRuns (ID: auto) ->
+//     ownerId: string (required, == auth.uid on create), agentId: string (1..64),
+//     agentName: string (1..120), inputScenario: string (1..600), outputSummary: string (1..1500),
+//     estimatedImpactUsd: number (0..100000000), confidencePct: number (0..100),
+//     latencyMs: int (1..600000), createdAt: string (10..40)
+// - Collection users (ID: userId == auth.uid) ->
+//     uid: string (required, immutable, == userId), email: string (required, immutable, valid email),
+//     displayName: string (1..120), role: string (client|admin; client on non-admin create, immutable on non-admin update),
+//     createdAt: string (immutable), lastLoginAt: string (10..40)
+//
+// Access Matrix:
+// - agents: get/list: public (commercial catalog); create/update/delete: admin only
+// - quotes: get/list: owner or admin; create: authenticated owner (status=='borrador'); update: admin (ownerId/ownerEmail/ownerName/createdAt immutable) or owner while status=='borrador' (status/ownerId/ownerEmail/ownerName/createdAt immutable); delete: admin or owner while status=='borrador'
+// - proposals: get/list: owner or admin; create: authenticated owner (status=='nuevo', adminNotes=='', quoteId if present must exist and belong to caller); update: admin (ownerId/quoteId/createdAt immutable) or owner while status=='nuevo' (only notes, updatedAt); delete: admin or owner while status=='nuevo'
+// - demoRuns: get/list: owner or admin; create: authenticated owner; update: denied (immutable log); delete: owner or admin
+// - users: get: owner or admin; list: admin only; create: owner (role=='client' unless admin); update: admin or owner (uid/email/role/createdAt immutable); delete: admin only
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isAdmin() {
+      return isAuthenticated()
+        && request.auth.token.get('email', '') == 'epascaleti@gmail.com'
+        && request.auth.token.get('email_verified', false) == true;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function isNonEmptyString(val, maxLen) {
+      return val is string && val.size() >= 1 && val.size() <= maxLen;
+    }
+
+    function isBoundedString(val, maxLen) {
+      return val is string && val.size() <= maxLen;
+    }
+
+    function isValidEmail(email) {
+      return email is string
+        && email.size() >= 3
+        && email.size() <= 160
+        && email.matches("^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+[.][a-zA-Z]{2,}$");
+    }
+
+    function isIsoTimestampString(val) {
+      return val is string
+        && val.size() >= 10
+        && val.size() <= 40
+        && val.matches("^\\d{4}-\\d{2}-\\d{2}T.*$");
+    }
+
+    function isValidSlugString(val) {
+      return val is string
+        && val.size() >= 2
+        && val.size() <= 64
+        && val.matches("^[a-z0-9-]+$");
+    }
+
+    function isValidAgentSlugAt(items, idx) {
+      return items.size() <= idx || isValidSlugString(items[idx]);
+    }
+
+    function isValidSelectedAgentIds(items) {
+      return items is list
+        && items.size() >= 1
+        && items.size() <= 10
+        && items.toSet().size() == items.size()
+        && isValidAgentSlugAt(items, 0)
+        && isValidAgentSlugAt(items, 1)
+        && isValidAgentSlugAt(items, 2)
+        && isValidAgentSlugAt(items, 3)
+        && isValidAgentSlugAt(items, 4)
+        && isValidAgentSlugAt(items, 5)
+        && isValidAgentSlugAt(items, 6)
+        && isValidAgentSlugAt(items, 7)
+        && isValidAgentSlugAt(items, 8)
+        && isValidAgentSlugAt(items, 9);
+    }
+
+    function isValidDeliverableAt(items, idx) {
+      return items.size() <= idx || isNonEmptyString(items[idx], 220);
+    }
+
+    function isValidDeliverables(items) {
+      return items is list
+        && items.size() >= 1
+        && items.size() <= 12
+        && isValidDeliverableAt(items, 0)
+        && isValidDeliverableAt(items, 1)
+        && isValidDeliverableAt(items, 2)
+        && isValidDeliverableAt(items, 3)
+        && isValidDeliverableAt(items, 4)
+        && isValidDeliverableAt(items, 5)
+        && isValidDeliverableAt(items, 6)
+        && isValidDeliverableAt(items, 7)
+        && isValidDeliverableAt(items, 8)
+        && isValidDeliverableAt(items, 9)
+        && isValidDeliverableAt(items, 10)
+        && isValidDeliverableAt(items, 11);
+    }
+
+    function isValidAgent(data, agentId) {
+      return data.keys().hasAll([
+          'slug', 'order', 'name', 'category', 'tagline', 'description',
+          'marketSignal', 'pricingModel', 'pricingLabel', 'baseMonthlyUsd',
+          'unitMetricLabel', 'unitPriceUsd', 'avgRoiMultiplier',
+          'implementationWeeks', 'deliverables', 'status', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'slug', 'order', 'name', 'category', 'tagline', 'description',
+          'marketSignal', 'pricingModel', 'pricingLabel', 'baseMonthlyUsd',
+          'unitMetricLabel', 'unitPriceUsd', 'avgRoiMultiplier',
+          'implementationWeeks', 'deliverables', 'status', 'updatedAt'
+        ])
+        && data.slug == agentId
+        && isValidSlugString(data.slug)
+        && data.order is int
+        && data.order >= 1
+        && data.order <= 100
+        && isNonEmptyString(data.name, 120)
+        && data.category in [
+          'Finanzas y Banca',
+          'Comercial y Crecimiento',
+          'Operaciones y Compras',
+          'Infraestructura y Seguridad'
+        ]
+        && isNonEmptyString(data.tagline, 220)
+        && isNonEmptyString(data.description, 1200)
+        && isNonEmptyString(data.marketSignal, 280)
+        && isNonEmptyString(data.pricingModel, 80)
+        && isNonEmptyString(data.pricingLabel, 140)
+        && data.baseMonthlyUsd is number
+        && data.baseMonthlyUsd >= 0
+        && data.baseMonthlyUsd <= 1000000
+        && isNonEmptyString(data.unitMetricLabel, 100)
+        && data.unitPriceUsd is number
+        && data.unitPriceUsd >= 0
+        && data.unitPriceUsd <= 100000
+        && data.avgRoiMultiplier is number
+        && data.avgRoiMultiplier >= 0
+        && data.avgRoiMultiplier <= 100
+        && data.implementationWeeks is int
+        && data.implementationWeeks >= 1
+        && data.implementationWeeks <= 52
+        && isValidDeliverables(data.deliverables)
+        && data.status in ['active', 'featured', 'paused']
+        && isIsoTimestampString(data.updatedAt);
+    }
+
+    function isValidQuote(data) {
+      return data.keys().hasAll([
+          'ownerId', 'ownerEmail', 'ownerName', 'agentId', 'agentName',
+          'companyName', 'monthlyVolume', 'currentMonthlyCostUsd',
+          'pricingTier', 'estimatedMonthlyPriceUsd', 'projectedMonthlySavingsUsd',
+          'projectedAnnualRoiPct', 'paybackWeeks', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'ownerEmail', 'ownerName', 'agentId', 'agentName',
+          'companyName', 'monthlyVolume', 'currentMonthlyCostUsd',
+          'pricingTier', 'estimatedMonthlyPriceUsd', 'projectedMonthlySavingsUsd',
+          'projectedAnnualRoiPct', 'paybackWeeks', 'status', 'createdAt', 'updatedAt'
+        ])
+        && isNonEmptyString(data.ownerId, 128)
+        && isValidEmail(data.ownerEmail)
+        && isNonEmptyString(data.ownerName, 120)
+        && isNonEmptyString(data.agentId, 64)
+        && isNonEmptyString(data.agentName, 120)
+        && isNonEmptyString(data.companyName, 120)
+        && data.monthlyVolume is number
+        && data.monthlyVolume >= 1
+        && data.monthlyVolume <= 1000000
+        && data.currentMonthlyCostUsd is number
+        && data.currentMonthlyCostUsd >= 0
+        && data.currentMonthlyCostUsd <= 10000000
+        && data.pricingTier in ['resultado', 'suscripcion', 'enterprise']
+        && data.estimatedMonthlyPriceUsd is number
+        && data.estimatedMonthlyPriceUsd >= 0
+        && data.estimatedMonthlyPriceUsd <= 10000000
+        && data.projectedMonthlySavingsUsd is number
+        && data.projectedMonthlySavingsUsd >= 0
+        && data.projectedMonthlySavingsUsd <= 10000000
+        && data.projectedAnnualRoiPct is number
+        && data.projectedAnnualRoiPct >= 0
+        && data.projectedAnnualRoiPct <= 100000
+        && data.paybackWeeks is number
+        && data.paybackWeeks >= 1
+        && data.paybackWeeks <= 520
+        && data.status in ['borrador', 'enviada', 'aprobada']
+        && isIsoTimestampString(data.createdAt)
+        && isIsoTimestampString(data.updatedAt);
+    }
+
+    function isValidProposal(data) {
+      return data.keys().hasAll([
+          'ownerId', 'contactName', 'contactEmail', 'companyName',
+          'companySize', 'country', 'selectedAgentIds', 'pricingPreference',
+          'estimatedBudgetUsd', 'projectedSavingsUsd', 'notes', 'status',
+          'adminNotes', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'contactName', 'contactEmail', 'companyName',
+          'companySize', 'country', 'selectedAgentIds', 'pricingPreference',
+          'estimatedBudgetUsd', 'projectedSavingsUsd', 'notes', 'status',
+          'adminNotes', 'quoteId', 'createdAt', 'updatedAt'
+        ])
+        && isNonEmptyString(data.ownerId, 128)
+        && isNonEmptyString(data.contactName, 120)
+        && isValidEmail(data.contactEmail)
+        && isNonEmptyString(data.companyName, 120)
+        && data.companySize in ['1-10', '11-50', '51-250', '250+']
+        && isNonEmptyString(data.country, 80)
+        && isValidSelectedAgentIds(data.selectedAgentIds)
+        && data.pricingPreference in ['por_resultado', 'suscripcion', 'hibrido', 'enterprise']
+        && data.estimatedBudgetUsd is number
+        && data.estimatedBudgetUsd >= 0
+        && data.estimatedBudgetUsd <= 10000000
+        && data.projectedSavingsUsd is number
+        && data.projectedSavingsUsd >= 0
+        && data.projectedSavingsUsd <= 10000000
+        && isBoundedString(data.notes, 2000)
+        && data.status in ['nuevo', 'calificado', 'propuesta_enviada', 'negociacion', 'ganado', 'archivado']
+        && isBoundedString(data.adminNotes, 2000)
+        && (
+          !('quoteId' in data)
+          || (
+            data.quoteId is string
+            && data.quoteId.size() >= 1
+            && data.quoteId.size() <= 128
+            && data.quoteId.matches("^[A-Za-z0-9_-]{1,128}$")
+          )
+        )
+        && isIsoTimestampString(data.createdAt)
+        && isIsoTimestampString(data.updatedAt);
+    }
+
+    function isValidDemoRun(data) {
+      return data.keys().hasAll([
+          'ownerId', 'agentId', 'agentName', 'inputScenario',
+          'outputSummary', 'estimatedImpactUsd', 'confidencePct',
+          'latencyMs', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'agentId', 'agentName', 'inputScenario',
+          'outputSummary', 'estimatedImpactUsd', 'confidencePct',
+          'latencyMs', 'createdAt'
+        ])
+        && isNonEmptyString(data.ownerId, 128)
+        && isNonEmptyString(data.agentId, 64)
+        && isNonEmptyString(data.agentName, 120)
+        && isNonEmptyString(data.inputScenario, 600)
+        && isNonEmptyString(data.outputSummary, 1500)
+        && data.estimatedImpactUsd is number
+        && data.estimatedImpactUsd >= 0
+        && data.estimatedImpactUsd <= 100000000
+        && data.confidencePct is number
+        && data.confidencePct >= 0
+        && data.confidencePct <= 100
+        && data.latencyMs is int
+        && data.latencyMs >= 1
+        && data.latencyMs <= 600000
+        && isIsoTimestampString(data.createdAt);
+    }
+
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll([
+          'uid', 'email', 'displayName', 'role', 'createdAt', 'lastLoginAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'email', 'displayName', 'role', 'createdAt', 'lastLoginAt'
+        ])
+        && data.uid == userId
+        && isNonEmptyString(data.uid, 128)
+        && isValidEmail(data.email)
+        && isNonEmptyString(data.displayName, 120)
+        && data.role in ['client', 'admin']
+        && isIsoTimestampString(data.createdAt)
+        && isIsoTimestampString(data.lastLoginAt);
+    }
+
+    match /agents/{agentId} {
+      allow get, list: if true;
+      allow create, update: if isAdmin() && isValidAgent(request.resource.data, agentId);
+      allow delete: if isAdmin();
+    }
+
+    match /quotes/{quoteId} {
+      allow get, list: if isAdmin()
+        || (isAuthenticated() && resource.data.ownerId == request.auth.uid);
+      allow create: if isAuthenticated()
+        && request.resource.data.ownerId == request.auth.uid
+        && request.auth.token.get('email_verified', false) == true
+        && request.resource.data.ownerEmail == request.auth.token.get('email', '')
+        && request.resource.data.status == 'borrador'
+        && isValidQuote(request.resource.data);
+      allow update: if isValidQuote(request.resource.data)
+        && areImmutableFieldsUnchanged(['ownerId', 'ownerEmail', 'ownerName', 'createdAt'])
+        && (
+          isAdmin()
+          || (
+            isAuthenticated()
+            && resource.data.ownerId == request.auth.uid
+            && resource.data.status == 'borrador'
+            && areImmutableFieldsUnchanged(['status'])
+          )
+        );
+      allow delete: if isAdmin()
+        || (
+          isAuthenticated()
+          && resource.data.ownerId == request.auth.uid
+          && resource.data.status == 'borrador'
+        );
+    }
+
+    match /proposals/{proposalId} {
+      allow get, list: if isAdmin()
+        || (isAuthenticated() && resource.data.ownerId == request.auth.uid);
+      allow create: if isAuthenticated()
+        && request.resource.data.ownerId == request.auth.uid
+        && request.resource.data.status == 'nuevo'
+        && request.resource.data.adminNotes == ''
+        && isValidProposal(request.resource.data)
+        && (
+          !('quoteId' in request.resource.data)
+          || (
+            exists(/databases/$(database)/documents/quotes/$(request.resource.data.quoteId))
+            && get(/databases/$(database)/documents/quotes/$(request.resource.data.quoteId)).data.ownerId == request.auth.uid
+          )
+        );
+      allow update: if isValidProposal(request.resource.data)
+        && areImmutableFieldsUnchanged(['ownerId', 'quoteId', 'createdAt'])
+        && (
+          isAdmin()
+          || (
+            isAuthenticated()
+            && resource.data.ownerId == request.auth.uid
+            && resource.data.status == 'nuevo'
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['notes', 'updatedAt'])
+          )
+        );
+      allow delete: if isAdmin()
+        || (
+          isAuthenticated()
+          && resource.data.ownerId == request.auth.uid
+          && resource.data.status == 'nuevo'
+        );
+    }
+
+    match /demoRuns/{runId} {
+      allow get, list: if isAdmin()
+        || (isAuthenticated() && resource.data.ownerId == request.auth.uid);
+      allow create: if isAuthenticated()
+        && request.resource.data.ownerId == request.auth.uid
+        && isValidDemoRun(request.resource.data);
+      allow update: if false;
+      allow delete: if isAdmin()
+        || (isAuthenticated() && resource.data.ownerId == request.auth.uid);
+    }
+
+    match /users/{userId} {
+      allow get: if isOwner(userId) || isAdmin();
+      allow list: if isAdmin();
+      allow create: if isOwner(userId)
+        && request.auth.token.get('email_verified', false) == true
+        && request.resource.data.email == request.auth.token.get('email', '')
+        && isValidUserProfile(request.resource.data, userId)
+        && (
+          request.resource.data.role == 'client'
+          || (isAdmin() && request.resource.data.role == 'admin')
+        );
+      allow update: if isValidUserProfile(request.resource.data, userId)
+        && areImmutableFieldsUnchanged(['uid', 'email', 'createdAt'])
+        && (
+          isAdmin()
+          || (
+            isOwner(userId)
+            && areImmutableFieldsUnchanged(['role'])
+          )
+        );
+      allow delete: if isAdmin();
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
