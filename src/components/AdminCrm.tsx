@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { RefreshCw, Save, ShieldAlert } from 'lucide-react';
 import type { User } from 'firebase/auth';
+import { WhatsAppAgentConsole } from './WhatsAppAgentConsole';
 import type {
   AgentSolution,
   AgentStatus,
@@ -61,9 +62,9 @@ export function AdminCrm({
   onUpdateAgent,
   onSeedCatalog,
 }: AdminCrmProps) {
-  const [subTab, setSubTab] = useState<'pipeline' | 'cotizaciones' | 'catalogo'>(
-    'pipeline'
-  );
+  const [subTab, setSubTab] = useState<
+    'pipeline' | 'cotizaciones' | 'catalogo' | 'whatsapp'
+  >('pipeline');
   const [statusFilter, setStatusFilter] = useState<'todos' | ProposalStatus>(
     'todos'
   );
@@ -213,6 +214,14 @@ export function AdminCrm({
             onClick={() => setSubTab('catalogo')}
           >
             Tarifas del Catálogo ({agents.length})
+          </button>
+          <button
+            id="admin-tab-whatsapp"
+            type="button"
+            className={`pill-tab ${subTab === 'whatsapp' ? 'active' : ''}`}
+            onClick={() => setSubTab('whatsapp')}
+          >
+            Agente WhatsApp
           </button>
         </div>
 
@@ -534,6 +543,8 @@ export function AdminCrm({
           </table>
         </div>
       )}
+
+      {subTab === 'whatsapp' && <WhatsAppAgentConsole user={user} />}
     </section>
   );
 }

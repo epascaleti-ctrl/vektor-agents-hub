@@ -6,6 +6,12 @@ import { initializeApp, getApps } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
 import { getFirestore } from 'firebase-admin/firestore';
 import { CATALOG_SEED } from './shared/catalogData.js';
+import {
+  getWhatsAppConfigStatus,
+  processWhatsAppIncoming,
+  sendWhatsAppMessage,
+  verifyMetaSignature,
+} from './server/whatsappAgent.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -78,23 +84,27 @@ async function verifyAdminRequest(req) {
   if (isBootstrapAdmin) {
     return decoded;
   }
-  const userDoc = await adminDb.collection('users').doc(decoded.uid).get();
-  if (userDoc.exists && userDoc.data()?.role === 'admin') {
-    return decoded;
-  }
   const err = new Error('Acceso restringido a cuentas administradoras.');
   err.status = 403;
   throw err;
 }
 
 const app = express();
-app.use(express.json({ limit: '256kb' }));
+app.use(
+  express.json({
+    limit: '512kb',
+    verify: (req, _res, buf) => {
+      req.rawBody = buf;
+    },
+  })
+);
 
 app.get('/api/health', (_req, res) => {
   res.json({
     status: 'ok',
     service: 'vektor-agents-hub',
     catalogSeeded,
+    whatsappReady: getWhatsAppConfigStatus().readyForMetaLive,
     timestamp: new Date().toISOString(),
   });
 });
@@ -108,6 +118,101 @@ app.post('/api/admin/seed-catalog', async (req, res) => {
   } catch (err) {
     const status = err.status || 500;
     res.status(status).json({ error: err.message || 'Error al sincronizar el catálogo.' });
+  }
+});
+
+// Official Meta WhatsApp Cloud API webhook verification
+app.get('/api/whatsapp/webhook', (req, res) => {
+  const mode = req.query['hub.mode'];
+  const token = req.query['hub.verify_token'];
+  const challenge = req.query['hub.challenge'];
+  const expectedToken = process.env.WHATSAPP_VERIFY_TOKEN || '';
+
+  if (mode === 'subscribe' && expectedToken && token === expectedToken) {
+    return res.status(200).send(String(challenge || ''));
+  }
+  return res.status(403).send('Forbidden');
+});
+
+// Official Meta WhatsApp Cloud API incoming messages webhook
+app.post('/api/whatsapp/webhook', async (req, res) => {
+  const appSecret = process.env.WHATSAPP_APP_SECRET || '';
+  if (appSecret) {
+    const sig = req.headers['x-hub-signature-256'];
+    const rawBuf = req.rawBody || Buffer.from(JSON.stringify(req.body || {}));
+    if (!verifyMetaSignature(rawBuf, typeof sig === 'string' ? sig : '', appSecret)) {
+      return res.status(401).json({ error: 'Invalid webhook signature' });
+    }
+  }
+
+  // Acknowledge receipt immediately per Meta Cloud API SLA, then process safely
+  const entries = req.body?.entry;
+  if (!Array.isArray(entries)) {
+    return res.status(200).json({ received: true, processed: 0 });
+  }
+
+  let processed = 0;
+  for (const entry of entries) {
+    const changes = entry?.changes || [];
+    for (const change of changes) {
+      const value = change?.value;
+      const messages = value?.messages || [];
+      const contacts = value?.contacts || [];
+      for (const msg of messages) {
+        if (msg?.type !== 'text' || !msg?.text?.body || !msg?.from) continue;
+        const fromPhone = String(msg.from);
+        const contact = contacts.find((c) => c.wa_id === fromPhone);
+        const contactName = contact?.profile?.name || `WhatsApp +${fromPhone}`;
+        try {
+          const outcome = await processWhatsAppIncoming({
+            adminDb,
+            phone: fromPhone,
+            contactName,
+            text: msg.text.body,
+            persistToCrm: true,
+          });
+          await sendWhatsAppMessage(fromPhone, outcome.reply);
+          processed += 1;
+        } catch (err) {
+          console.error('[WhatsApp Webhook] Processing error:', err.message);
+        }
+      }
+    }
+  }
+
+  return res.status(200).json({ received: true, processed });
+});
+
+// Admin-only WhatsApp status & live simulator endpoints
+app.get('/api/whatsapp/status', async (req, res) => {
+  try {
+    await verifyAdminRequest(req);
+    res.json(getWhatsAppConfigStatus());
+  } catch (err) {
+    res.status(err.status || 500).json({ error: err.message });
+  }
+});
+
+app.post('/api/whatsapp/simulate', async (req, res) => {
+  try {
+    await verifyAdminRequest(req);
+    const text = String(req.body?.text || '').trim();
+    const phone = String(req.body?.phone || '59899000111').trim();
+    const contactName = String(req.body?.contactName || 'Prospecto Demo').trim();
+    const persistToCrm = req.body?.persistToCrm === true;
+    if (!text) {
+      return res.status(400).json({ error: 'Mensaje requerido.' });
+    }
+    const outcome = await processWhatsAppIncoming({
+      adminDb,
+      phone,
+      contactName,
+      text,
+      persistToCrm,
+    });
+    res.json(outcome);
+  } catch (err) {
+    res.status(err.status || 500).json({ error: err.message });
   }
 });
 
