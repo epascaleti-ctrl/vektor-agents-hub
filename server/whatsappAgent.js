@@ -14,6 +14,11 @@ import {
   parseRequestedMonth,
   parseRequestedWeekday,
 } from './bookingEngine.js';
+import {
+  CENTRAL_EMAIL,
+  getEmailProviderStatus,
+  sendCommercialQuoteEmail,
+} from './emailService.js';
 
 const VERTICAL_KEYWORDS = [
   {
@@ -761,13 +766,15 @@ function generateDeterministicReply(userMessage, session, liveCatalog) {
   if (wantsHuman) {
     const refName = vertical ? vertical.name : 'agentes de IA a medida';
     return {
-      reply: `¡Con mucho gusto${greetName}! Ya dejé priorizado tu contacto para *${refName}*${detectedCompany ? ` (${detectedCompany})` : ''}.\n\nSi preferís no esperar y dejar bloqueados *15 minutos* ahora mismo, escribime *"agendar"* (o decime si te queda mejor un *martes* o un *jueves*) y te confirmo la invitación al instante.`,
+      reply: `¡Con mucho gusto${greetName}! Para coordinar con un asesor comercial de *Vektor IA (Vortex IA)* sobre *${refName}*${detectedCompany ? ` (${detectedCompany})` : ''}, elegí lo que te quede más cómodo:\n1. *Dejarnos tu contacto:* pasame tu empresa y correo electrónico y nuestro equipo de *${CENTRAL_EMAIL}* se comunica con vos.\n2. *Agendar en el calendario ahora:* escribime *"agendar"* (o el día que prefieras, ej. *"jueves"*) y reservamos 15 minutos al instante.`,
       verticalSlug: detectedSlug,
       companyName: detectedCompany,
       monthlyVolume: detectedVolume,
       estimatedBudgetUsd: detectedBudget || (vertical ? vertical.baseMonthlyUsd : 1500),
       wantsHuman: true,
       isQualified: true,
+      isCommercialLead: true,
+      leadScore: 'alto',
     };
   }
 
@@ -995,10 +1002,41 @@ export async function processWhatsAppIncoming({
     session.contactEmail ||
     null;
 
+  let quoteEmailSentTo = resetCtx ? null : session.quoteEmailSentTo || null;
+  let quoteEmailJustSent = false;
+  if (
+    !resetCtx &&
+    detectedEmail &&
+    detectedEmail !== session.quoteEmailSentTo &&
+    getEmailProviderStatus().configured
+  ) {
+    try {
+      const emailRes = await sendCommercialQuoteEmail({
+        to: detectedEmail,
+        contactName: contactName || session.contactName,
+        companyName: nextCompany,
+        vertical: matchedAgent,
+        estimatedMonthlyUsd: nextBudget,
+        phone: cleanPhone,
+        notes: updatedHistory
+          .filter((m) => m.role === 'user')
+          .map((m) => m.text)
+          .join(' | '),
+      });
+      if (emailRes?.sent) {
+        quoteEmailSentTo = detectedEmail;
+        quoteEmailJustSent = true;
+      }
+    } catch (err) {
+      console.warn('[WhatsApp Agent] Auto quote email failed:', err.message);
+    }
+  }
+
   const nextSession = {
     phone: cleanPhone,
     contactName: (contactName || session.contactName || `WhatsApp +${cleanPhone}`).slice(0, 120),
     contactEmail: resetCtx ? null : detectedEmail,
+    quoteEmailSentTo,
     verticalSlug: resetCtx ? null : decision.verticalSlug || session.verticalSlug || null,
     companyName: resetCtx ? null : decision.companyName || session.companyName || null,
     monthlyVolume: resetCtx ? null : decision.monthlyVolume || session.monthlyVolume || null,
@@ -1066,12 +1104,16 @@ export async function processWhatsAppIncoming({
           ? existingProp.data().adminNotes
           : `${scoreBadge} · Agente WhatsApp (${engine}). Tel: +${cleanPhone}`;
 
+      const emailNote = quoteEmailJustSent
+        ? `✉️ Cotización enviada a ${detectedEmail} (BCC ${CENTRAL_EMAIL}) | `
+        : '';
+
       const adminNotes = confirmedBooking
-        ? `📅 Reunión confirmada: ${confirmedBooking.slotLabel} | Calendario: ${confirmedBooking.icsUrl} | ${baseAdminNote}`.slice(
+        ? `📅 Reunión confirmada: ${confirmedBooking.slotLabel} | Calendario: ${confirmedBooking.icsUrl} | ${emailNote}${baseAdminNote}`.slice(
             0,
             2000
           )
-        : baseAdminNote;
+        : `${emailNote}${baseAdminNote}`.slice(0, 2000);
 
       const resolvedEmail =
         nextSession.contactEmail ||

@@ -20,6 +20,7 @@ import {
   publishQueueItemById,
   runDueScheduledInstagramPosts,
 } from './server/instagramPublisher.js';
+import { getEmailProviderStatus } from './server/emailService.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -115,6 +116,7 @@ app.get('/api/health', (_req, res) => {
     catalogSeeded,
     whatsappReady: getWhatsAppConfigStatus().readyForMetaLive,
     vertexAi: vertexAiStatus,
+    email: getEmailProviderStatus(),
     timestamp: new Date().toISOString(),
   });
 });
@@ -424,7 +426,7 @@ app.get('/privacidad', (_req, res) => {
     <h2>2. Finalidad del uso</h2>
     <p>Utilizamos estos datos exclusivamente para responder consultas comerciales, preparar simulaciones de ROI, gestionar propuestas solicitadas y dar seguimiento al servicio contratado. Nunca vendemos datos a terceros ni entrenamos modelos públicos con información confidencial de clientes.</p>
     <h2>3. Eliminación de datos y contacto</h2>
-    <p>Puedes solicitar el acceso, corrección o eliminación total de tus datos en cualquier momento escribiendo a <a href="mailto:epascaleti@gmail.com">epascaleti@gmail.com</a> o vía WhatsApp comercial.</p>
+    <p>Puedes solicitar el acceso, corrección o eliminación total de tus datos en cualquier momento escribiendo a <a href="mailto:vortexiauy@gmail.com">vortexiauy@gmail.com</a> o vía WhatsApp comercial al <strong>+598 97 973 221</strong>.</p>
   </div>
 </body>
 </html>`);

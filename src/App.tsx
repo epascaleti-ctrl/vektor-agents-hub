@@ -866,7 +866,7 @@ export function App() {
               Plataforma comercial B2B de agentes autónomos · Piloto 14 días (10 + 4).
             </span>
             <span className="mono" style={{ fontSize: 12 }}>
-              LATAM · España · Tarifas en USD
+              vortexiauy@gmail.com · WhatsApp +598 97 973 221
             </span>
           </div>
         </footer>

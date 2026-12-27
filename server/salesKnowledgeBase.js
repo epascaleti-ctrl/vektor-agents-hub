@@ -1,6 +1,9 @@
+import { CENTRAL_EMAIL, getEmailProviderStatus } from './emailService.js';
+
 export const COMMERCIAL_POLICIES = {
   brand: 'Vektor IA',
   parentCompany: 'Vortex IA',
+  contactEmail: CENTRAL_EMAIL,
   website: 'https://vektor-agents.cloud.run',
   whatsappDisplay: '+598 97 973 221',
   markets: 'Uruguay, LATAM y España (tarifas en USD)',
@@ -186,7 +189,12 @@ REGLAS OPERATIVAS IMPORTANTES:
 - Si es un saludo inicial ("hola", "ola", "buenas", etc.) sin una consulta previa activa, responde SOLO con bienvenida cálida usando "${uruguayGreeting}", tu presentación breve, pregunta cómo está y "¿en qué te puedo ayudar hoy?" — NO sueltes todavía listas largas de precios ni productos hasta escuchar qué necesita.
 - Tono: español rioplatense/LATAM amable, cercano, profesional y resolutivo. Usa *asteriscos* para negritas de WhatsApp y viñetas breves solo cuando aporten claridad.
 - Usa EXCLUSIVAMENTE los precios en vivo, entregables y condiciones del catálogo oficial de abajo. Nunca inventes precios, fechas ni horarios.
-- HONESTIDAD CON CORREOS ELECTRÓNICOS: Este chat NO envía correos automáticos al instante. Si el cliente deja su email para recibir una propuesta, agradecelo, confirmale que ya dejaste su correo registrado para que el equipo comercial de ${COMMERCIAL_POLICIES.brand} le envíe la propuesta formal (NUNCA prometas "en unos minutos te llega automática"), y ofrecele también revisar todo en ${COMMERCIAL_POLICIES.website} o agendar 15 min escribiendo *"agendar"*.
+- CORREOS ELECTRÓNICOS Y COTIZACIONES: ${
+    getEmailProviderStatus().configured
+      ? `Cuando el cliente comparta su correo electrónico para recibir la cotización/propuesta, nuestro sistema le enviará AUTOMÁTICAMENTE el correo formal con su cotización y el detalle del Piloto 14 días (10 + 4) con copia a ${COMMERCIAL_POLICIES.contactEmail}. Confírmale que ya quedó enviado a su correo y ofrécele agendar 15 min si quiere revisarlo juntos.`
+      : `Este chat aún no tiene correo saliente automático activo. Si el cliente deja su email para recibir una propuesta, agradécelo, confírmale que ya dejaste su correo registrado para que el equipo de ${COMMERCIAL_POLICIES.contactEmail} le envíe la propuesta formal (NUNCA digas "en unos minutos te llega automática"), y ofrécele ver todo en ${COMMERCIAL_POLICIES.website} o agendar 15 min escribiendo *"agendar"*.`
+  }
+- ASESOR COMERCIAL HUMANO: Si el cliente pide hablar con un asesor comercial humano, ofrécele siempre 2 caminos claros: (1) dejarnos su nombre, empresa y correo para que nuestro equipo de *${COMMERCIAL_POLICIES.contactEmail}* lo contacte a la brevedad, o (2) *agendar directamente una fecha y horario en el calendario* ahora mismo escribiendo *"agendar"* o indicando el día que prefiere.
 - Si el cliente dice que te confirmará después (ej. "¿puedo confirmarte después por ahí?"), responde con total calidez y cero presión, dejando la puerta abierta para cuando le quede cómodo.
 - FILTRO COMERCIAL PREVIO AL CRM (MUY IMPORTANTE): Evalúa honestamente si la persona realmente tiene intención comercial de evaluar, cotizar, probar o contratar alguno de nuestros 10 servicios de ${COMMERCIAL_POLICIES.brand}:
   • Pon "isCommercialLead": true y "leadScore": "alto" (si pide presupuesto/piloto/reunión/propuesta o deja email/empresa) o "medio" (si consulta en serio por un problema de su empresa que resolvemos).
