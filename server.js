@@ -387,6 +387,11 @@ app.post('/api/instagram/cron-run', async (req, res) => {
     if (!isCronAuthorized) {
       await verifyAdminRequest(req);
     }
+    const targetId = typeof req.body?.postId === 'string' ? req.body.postId.trim() : '';
+    if (targetId) {
+      const published = await publishQueueItemById(adminDb, targetId);
+      return res.json({ ok: true, mode: 'single', ...published });
+    }
     const result = await runDueScheduledInstagramPosts(adminDb);
     res.json({ ok: true, ...result });
   } catch (err) {
