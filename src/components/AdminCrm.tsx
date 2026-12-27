@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { RefreshCw, Save, ShieldAlert } from 'lucide-react';
 import type { User } from 'firebase/auth';
 import { WhatsAppAgentConsole } from './WhatsAppAgentConsole';
+import { InstagramMarketing } from './InstagramMarketing';
 import type {
   AgentSolution,
   AgentStatus,
@@ -63,7 +64,7 @@ export function AdminCrm({
   onSeedCatalog,
 }: AdminCrmProps) {
   const [subTab, setSubTab] = useState<
-    'pipeline' | 'cotizaciones' | 'catalogo' | 'whatsapp'
+    'pipeline' | 'cotizaciones' | 'catalogo' | 'whatsapp' | 'instagram'
   >('pipeline');
   const [statusFilter, setStatusFilter] = useState<'todos' | ProposalStatus>(
     'todos'
@@ -222,6 +223,14 @@ export function AdminCrm({
             onClick={() => setSubTab('whatsapp')}
           >
             Agente WhatsApp
+          </button>
+          <button
+            id="admin-tab-instagram"
+            type="button"
+            className={`pill-tab ${subTab === 'instagram' ? 'active' : ''}`}
+            onClick={() => setSubTab('instagram')}
+          >
+            Marketing IG (@vortexiauy4)
           </button>
         </div>
 
@@ -545,6 +554,7 @@ export function AdminCrm({
       )}
 
       {subTab === 'whatsapp' && <WhatsAppAgentConsole user={user} />}
+      {subTab === 'instagram' && <InstagramMarketing user={user} />}
     </section>
   );
 }

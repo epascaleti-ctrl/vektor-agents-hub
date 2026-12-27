@@ -14,6 +14,12 @@ import {
   verifyMetaSignature,
 } from './server/whatsappAgent.js';
 import { buildIcsContent } from './server/bookingEngine.js';
+import {
+  ensureInstagramQueueSeeded,
+  getInstagramStatus,
+  publishQueueItemById,
+  runDueScheduledInstagramPosts,
+} from './server/instagramPublisher.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -283,6 +289,106 @@ app.patch('/api/admin/bookings/:id', async (req, res) => {
       updatedAt: new Date().toISOString(),
     });
     res.json({ ok: true });
+  } catch (err) {
+    res.status(err.status || 500).json({ error: err.message });
+  }
+});
+
+// Admin-only Instagram Marketing & Automated Reels Publishing (@vortexiauy4)
+app.get('/api/instagram/status', async (req, res) => {
+  try {
+    await verifyAdminRequest(req);
+    const status = await getInstagramStatus();
+    res.json(status);
+  } catch (err) {
+    res.status(err.status || 500).json({ error: err.message });
+  }
+});
+
+app.get('/api/instagram/queue', async (req, res) => {
+  try {
+    await verifyAdminRequest(req);
+    const posts = await ensureInstagramQueueSeeded(adminDb);
+    res.json({ posts });
+  } catch (err) {
+    res.status(err.status || 500).json({ error: err.message });
+  }
+});
+
+app.post('/api/instagram/queue', async (req, res) => {
+  try {
+    await verifyAdminRequest(req);
+    if (!adminDb) return res.status(503).json({ error: 'Firestore no disponible.' });
+    const title = String(req.body?.title || '').trim().slice(0, 140);
+    const mediaType = String(req.body?.mediaType || 'REELS').toUpperCase() === 'IMAGE' ? 'IMAGE' : 'REELS';
+    const mediaUrl = String(req.body?.mediaUrl || '').trim();
+    const caption = String(req.body?.caption || '').trim().slice(0, 2200);
+    const scheduledAt = String(req.body?.scheduledAt || new Date().toISOString()).trim();
+    if (!title || !mediaUrl.startsWith('https://')) {
+      return res.status(400).json({ error: 'Título y URL pública HTTPS del video/imagen son obligatorios.' });
+    }
+    const id = `ig_${Date.now()}`;
+    const now = new Date().toISOString();
+    const record = {
+      id,
+      title,
+      mediaType,
+      mediaUrl,
+      caption,
+      status: 'scheduled',
+      scheduledAt,
+      order: 50,
+      publishedAt: null,
+      igMediaId: null,
+      permalink: null,
+      lastError: null,
+      createdAt: now,
+      updatedAt: now,
+    };
+    await adminDb.collection('instagramPosts').doc(id).set(record);
+    res.json({ ok: true, post: record });
+  } catch (err) {
+    res.status(err.status || 500).json({ error: err.message });
+  }
+});
+
+app.patch('/api/instagram/queue/:id', async (req, res) => {
+  try {
+    await verifyAdminRequest(req);
+    if (!adminDb) return res.status(503).json({ error: 'Firestore no disponible.' });
+    const updates = { updatedAt: new Date().toISOString() };
+    if (typeof req.body?.caption === 'string') updates.caption = req.body.caption.slice(0, 2200);
+    if (typeof req.body?.scheduledAt === 'string') updates.scheduledAt = req.body.scheduledAt;
+    if (typeof req.body?.status === 'string' && ['draft', 'scheduled'].includes(req.body.status)) {
+      updates.status = req.body.status;
+    }
+    await adminDb.collection('instagramPosts').doc(req.params.id).update(updates);
+    res.json({ ok: true });
+  } catch (err) {
+    res.status(err.status || 500).json({ error: err.message });
+  }
+});
+
+app.post('/api/instagram/publish/:id', async (req, res) => {
+  try {
+    await verifyAdminRequest(req);
+    const result = await publishQueueItemById(adminDb, req.params.id);
+    res.json(result);
+  } catch (err) {
+    res.status(err.status || 500).json({ error: err.message });
+  }
+});
+
+app.post('/api/instagram/cron-run', async (req, res) => {
+  try {
+    const cronSecret = process.env.MARKETING_CRON_SECRET || '';
+    const headerSecret = req.headers['x-cron-secret'];
+    const isCronAuthorized = Boolean(cronSecret && headerSecret && headerSecret === cronSecret);
+    if (!isCronAuthorized) {
+      await verifyAdminRequest(req);
+    }
+    const result = await runDueScheduledInstagramPosts(adminDb);
+    res.json({ ok: true, ...result });
   } catch (err) {
     res.status(err.status || 500).json({ error: err.message });
   }
