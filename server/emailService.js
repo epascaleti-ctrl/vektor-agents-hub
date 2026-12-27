@@ -1,7 +1,7 @@
 import nodemailer from 'nodemailer';
 
 export const CENTRAL_EMAIL = 'vortexiauy@gmail.com';
-const COPY_EMAILS = ['vortexiauy@gmail.com', 'epascaleti@gmail.com'];
+const COPY_EMAILS = ['vortexiauy@gmail.com'];
 
 export function getEmailProviderStatus() {
   const hasResend = Boolean(process.env.RESEND_API_KEY);

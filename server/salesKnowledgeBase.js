@@ -36,7 +36,7 @@ export const COMMERCIAL_POLICIES = {
 
 /**
  * Metodología oficial de Atención al Cliente y Ventas Consultivas
- * basada en el Manual de Ventas de Eduardo Pascale (adaptada a Vektor IA by Vortex IA).
+ * basada en el Manual Comercial de Vortex IA (adaptada a Vektor IA).
  */
 export const SALES_PLAYBOOK = {
   philosophy: [

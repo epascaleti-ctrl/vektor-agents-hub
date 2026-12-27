@@ -25,7 +25,7 @@ import { getEmailProviderStatus } from './server/emailService.js';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const BOOTSTRAP_ADMIN_EMAIL = 'epascaleti@gmail.com';
+const BOOTSTRAP_ADMIN_EMAIL = 'vortexiauy@gmail.com';
 
 const configPath = path.join(__dirname, 'firebase-applet-config.json');
 const firebaseConfig = JSON.parse(fs.readFileSync(configPath, 'utf8'));

@@ -9,7 +9,7 @@ import {
 import { getFirestore } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 
-export const BOOTSTRAP_ADMIN_EMAIL = 'epascaleti@gmail.com';
+export const BOOTSTRAP_ADMIN_EMAIL = 'vortexiauy@gmail.com';
 
 const app = initializeApp(firebaseConfig);
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
