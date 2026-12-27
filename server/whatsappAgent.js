@@ -501,8 +501,10 @@ const GEMINI_RESPONSE_SCHEMA = {
     estimatedBudgetUsd: { type: 'NUMBER', nullable: true },
     wantsHuman: { type: 'BOOLEAN' },
     isQualified: { type: 'BOOLEAN' },
+    isCommercialLead: { type: 'BOOLEAN' },
+    leadScore: { type: 'STRING', enum: ['alto', 'medio', 'descartado'] },
   },
-  required: ['reply', 'wantsHuman', 'isQualified'],
+  required: ['reply', 'wantsHuman', 'isQualified', 'isCommercialLead', 'leadScore'],
 };
 
 async function generateGeminiReply(userMessage, session, liveCatalog) {
@@ -1022,12 +1024,20 @@ export async function processWhatsAppIncoming({
     }
   }
 
+  const isDiscardedLead =
+    decision.isCommercialLead === false || decision.leadScore === 'descartado';
+  const passesCommercialGate =
+    !isDiscardedLead &&
+    Boolean(
+      confirmedBooking ||
+        decision.isCommercialLead === true ||
+        decision.isQualified ||
+        decision.wantsHuman ||
+        detectedEmail
+    );
+
   let crmProposalId = null;
-  if (
-    persistToCrm &&
-    adminDb &&
-    (confirmedBooking || decision.isQualified || decision.verticalSlug || nextSession.turns >= 2)
-  ) {
+  if (persistToCrm && adminDb && passesCommercialGate) {
     const proposalDocId = `wa_${cleanPhone}`;
     const propRef = adminDb.collection('proposals').doc(proposalDocId);
     try {
@@ -1042,14 +1052,19 @@ export async function processWhatsAppIncoming({
         ? 'negociacion'
         : existingProp.exists && existingProp.data()?.status && existingProp.data().status !== 'nuevo'
           ? existingProp.data().status
-          : decision.isQualified || decision.wantsHuman
+          : decision.isQualified || decision.wantsHuman || decision.leadScore === 'alto'
             ? 'calificado'
             : 'nuevo';
+
+      const scoreBadge =
+        confirmedBooking || decision.leadScore === 'alto'
+          ? '🔥 Interés alto'
+          : '⚡ En evaluación';
 
       const baseAdminNote =
         existingProp.exists && existingProp.data()?.adminNotes
           ? existingProp.data().adminNotes
-          : `Captado automáticamente por Agente WhatsApp (${engine}). Tel: +${cleanPhone}`;
+          : `${scoreBadge} · Agente WhatsApp (${engine}). Tel: +${cleanPhone}`;
 
       const adminNotes = confirmedBooking
         ? `📅 Reunión confirmada: ${confirmedBooking.slotLabel} | Calendario: ${confirmedBooking.icsUrl} | ${baseAdminNote}`.slice(

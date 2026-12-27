@@ -442,6 +442,24 @@ export function App() {
     }
   }
 
+  async function handleAdminDeleteProposal(id: string) {
+    try {
+      await deleteCommercialProposal(id);
+      setBanner({
+        kind: 'success',
+        text: 'Consulta eliminada del Pipeline CRM.',
+      });
+    } catch (err) {
+      setBanner({
+        kind: 'error',
+        text:
+          err instanceof Error
+            ? err.message
+            : 'No se pudo eliminar la consulta.',
+      });
+    }
+  }
+
   async function handleAdminUpdateAgent(
     slug: string,
     updates: {
@@ -817,6 +835,7 @@ export function App() {
             onInstallApp={handleInstallAndroidApp}
             onSignIn={handleSignInClick}
             onUpdateProposal={handleAdminUpdateProposal}
+            onDeleteProposal={handleAdminDeleteProposal}
             onUpdateAgent={handleAdminUpdateAgent}
             onSeedCatalog={handleAdminSeedCatalog}
           />

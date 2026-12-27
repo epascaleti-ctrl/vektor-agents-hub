@@ -11,6 +11,7 @@ import {
   SlidersHorizontal,
   Smartphone,
   Sparkles,
+  Trash2,
 } from 'lucide-react';
 import type { User } from 'firebase/auth';
 import { WhatsAppAgentConsole } from './WhatsAppAgentConsole';
@@ -46,6 +47,7 @@ interface AdminCrmProps {
     status: ProposalStatus,
     adminNotes: string
   ) => Promise<void>;
+  onDeleteProposal: (proposalId: string) => Promise<void>;
   onUpdateAgent: (
     slug: string,
     updates: {
@@ -96,6 +98,7 @@ export function AdminCrm({
   onInstallApp,
   onSignIn,
   onUpdateProposal,
+  onDeleteProposal,
   onUpdateAgent,
   onSeedCatalog,
 }: AdminCrmProps) {
@@ -119,6 +122,8 @@ export function AdminCrm({
     >
   >({});
   const [savingId, setSavingId] = useState<string | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
   const [seeding, setSeeding] = useState(false);
 
   const metrics = useMemo(() => {
@@ -426,26 +431,72 @@ export function AdminCrm({
                           />
                         </td>
                         <td>
-                          <button
-                            type="button"
-                            className="btn btn-emerald btn-sm"
-                            disabled={savingId === p.id}
-                            onClick={async () => {
-                              setSavingId(p.id);
-                              try {
-                                await onUpdateProposal(
-                                  p.id,
-                                  draft.status,
-                                  draft.adminNotes
-                                );
-                              } finally {
-                                setSavingId(null);
-                              }
-                            }}
-                          >
-                            <Save size={14} />
-                            {savingId === p.id ? '...' : 'Guardar'}
-                          </button>
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                            <button
+                              type="button"
+                              className="btn btn-emerald btn-sm"
+                              disabled={savingId === p.id || deletingId === p.id}
+                              onClick={async () => {
+                                setSavingId(p.id);
+                                try {
+                                  await onUpdateProposal(
+                                    p.id,
+                                    draft.status,
+                                    draft.adminNotes
+                                  );
+                                } finally {
+                                  setSavingId(null);
+                                }
+                              }}
+                            >
+                              <Save size={14} />
+                              {savingId === p.id ? '...' : 'Guardar'}
+                            </button>
+                            {confirmDeleteId === p.id ? (
+                              <div style={{ display: 'flex', gap: 4 }}>
+                                <button
+                                  type="button"
+                                  className="btn btn-sm"
+                                  style={{
+                                    background: '#dc2626',
+                                    color: '#fff',
+                                    border: 'none',
+                                    flex: 1,
+                                  }}
+                                  disabled={deletingId === p.id}
+                                  onClick={async () => {
+                                    setDeletingId(p.id);
+                                    try {
+                                      await onDeleteProposal(p.id);
+                                      setConfirmDeleteId(null);
+                                    } finally {
+                                      setDeletingId(null);
+                                    }
+                                  }}
+                                >
+                                  {deletingId === p.id ? '...' : 'Sí'}
+                                </button>
+                                <button
+                                  type="button"
+                                  className="btn btn-secondary btn-sm"
+                                  onClick={() => setConfirmDeleteId(null)}
+                                >
+                                  No
+                                </button>
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                className="btn btn-secondary btn-sm"
+                                style={{ color: '#b91c1c', borderColor: '#fecaca' }}
+                                disabled={deletingId === p.id}
+                                onClick={() => setConfirmDeleteId(p.id)}
+                              >
+                                <Trash2 size={13} />
+                                Borrar
+                              </button>
+                            )}
+                          </div>
                         </td>
                       </tr>
                     );
@@ -573,27 +624,77 @@ export function AdminCrm({
                       />
                     </div>
 
-                    <button
-                      type="button"
-                      className="btn btn-primary btn-sm"
-                      style={{ width: '100%' }}
-                      disabled={savingId === p.id}
-                      onClick={async () => {
-                        setSavingId(p.id);
-                        try {
-                          await onUpdateProposal(
-                            p.id,
-                            draft.status,
-                            draft.adminNotes
-                          );
-                        } finally {
-                          setSavingId(null);
-                        }
-                      }}
-                    >
-                      <Save size={14} />
-                      {savingId === p.id ? 'Guardando...' : 'Guardar cambios'}
-                    </button>
+                    <div style={{ display: 'flex', gap: 8 }}>
+                      <button
+                        type="button"
+                        className="btn btn-primary btn-sm"
+                        style={{ flex: 2 }}
+                        disabled={savingId === p.id || deletingId === p.id}
+                        onClick={async () => {
+                          setSavingId(p.id);
+                          try {
+                            await onUpdateProposal(
+                              p.id,
+                              draft.status,
+                              draft.adminNotes
+                            );
+                          } finally {
+                            setSavingId(null);
+                          }
+                        }}
+                      >
+                        <Save size={14} />
+                        {savingId === p.id ? 'Guardando...' : 'Guardar'}
+                      </button>
+                      {confirmDeleteId === p.id ? (
+                        <>
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            style={{
+                              background: '#dc2626',
+                              color: '#fff',
+                              border: 'none',
+                              flex: 1,
+                            }}
+                            disabled={deletingId === p.id}
+                            onClick={async () => {
+                              setDeletingId(p.id);
+                              try {
+                                await onDeleteProposal(p.id);
+                                setConfirmDeleteId(null);
+                              } finally {
+                                setDeletingId(null);
+                              }
+                            }}
+                          >
+                            {deletingId === p.id ? '...' : 'Confirmar'}
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-sm"
+                            onClick={() => setConfirmDeleteId(null)}
+                          >
+                            No
+                          </button>
+                        </>
+                      ) : (
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          style={{
+                            flex: 1,
+                            color: '#b91c1c',
+                            borderColor: '#fecaca',
+                          }}
+                          disabled={deletingId === p.id}
+                          onClick={() => setConfirmDeleteId(p.id)}
+                        >
+                          <Trash2 size={14} />
+                          Borrar
+                        </button>
+                      )}
+                    </div>
                   </article>
                 );
               })
