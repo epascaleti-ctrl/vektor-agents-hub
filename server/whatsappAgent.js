@@ -159,6 +159,11 @@ function extractBudgetUsd(text) {
   return Number.isFinite(raw) && raw > 0 ? raw : null;
 }
 
+function extractEmail(text) {
+  const match = String(text || '').match(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/);
+  return match ? match[0].toLowerCase().slice(0, 160) : null;
+}
+
 function extractMonthlyVolume(text) {
   const norm = normalizeText(text).replace(/[.,]/g, ' ');
   const contextual = norm.match(
@@ -451,15 +456,54 @@ function parseGeminiJsonResponse(data) {
     .replace(/^```\s*/i, '')
     .replace(/\s*```$/i, '');
   if (!rawText) return null;
-  const parsed = JSON.parse(rawText);
+
+  let parsed = null;
+  try {
+    parsed = JSON.parse(rawText);
+  } catch (err) {
+    // Resilient salvage if a model ever leaves an unescaped quote inside "reply"
+    const replyMatch = rawText.match(/"reply"\s*:\s*"([\s\S]*?)"\s*,\s*"(?:verticalSlug|companyName|contactEmail|estimatedBudgetUsd|wantsHuman|isQualified)"/);
+    if (replyMatch && replyMatch[1]) {
+      parsed = {
+        reply: replyMatch[1].replace(/\\n/g, '\n').replace(/\\"/g, '"').trim(),
+        verticalSlug: null,
+        companyName: null,
+        contactEmail: null,
+        estimatedBudgetUsd: null,
+        wantsHuman: false,
+        isQualified: true,
+      };
+    } else {
+      console.warn('[WhatsApp Agent] Malformed Gemini JSON skipped:', err.message);
+      return null;
+    }
+  }
+
   if (!parsed || typeof parsed.reply !== 'string' || !parsed.reply.trim()) {
     return null;
   }
   if (parsed.companyName && NON_COMPANY_STARTERS.has(normalizeText(parsed.companyName))) {
     parsed.companyName = null;
   }
+  if (parsed.contactEmail && !extractEmail(parsed.contactEmail)) {
+    parsed.contactEmail = null;
+  }
   return parsed;
 }
+
+const GEMINI_RESPONSE_SCHEMA = {
+  type: 'OBJECT',
+  properties: {
+    reply: { type: 'STRING' },
+    verticalSlug: { type: 'STRING', nullable: true },
+    companyName: { type: 'STRING', nullable: true },
+    contactEmail: { type: 'STRING', nullable: true },
+    estimatedBudgetUsd: { type: 'NUMBER', nullable: true },
+    wantsHuman: { type: 'BOOLEAN' },
+    isQualified: { type: 'BOOLEAN' },
+  },
+  required: ['reply', 'wantsHuman', 'isQualified'],
+};
 
 async function generateGeminiReply(userMessage, session, liveCatalog) {
   const systemPrompt = buildFullSystemPrompt(liveCatalog, session);
@@ -484,6 +528,7 @@ async function generateGeminiReply(userMessage, session, liveCatalog) {
     generationConfig: {
       maxOutputTokens: 1400,
       responseMimeType: 'application/json',
+      responseSchema: GEMINI_RESPONSE_SCHEMA,
     },
   };
 
@@ -514,21 +559,25 @@ async function generateGeminiReply(userMessage, session, liveCatalog) {
       }
 
       for (const modelId of candidateModels) {
-        const vertexUrl = `https://${host}/v1/projects/${encodeURIComponent(vertexProject)}/locations/${encodeURIComponent(vertexLocation)}/publishers/google/models/${encodeURIComponent(modelId)}:generateContent`;
-        const res = await fetch(vertexUrl, {
-          method: 'POST',
-          headers,
-          body: JSON.stringify(requestPayload),
-        });
-        if (res.ok) {
-          const data = await res.json();
-          const parsed = parseGeminiJsonResponse(data);
-          if (parsed) {
-            return { ...parsed, _engine: `vertex-${modelId}` };
+        try {
+          const vertexUrl = `https://${host}/v1/projects/${encodeURIComponent(vertexProject)}/locations/${encodeURIComponent(vertexLocation)}/publishers/google/models/${encodeURIComponent(modelId)}:generateContent`;
+          const res = await fetch(vertexUrl, {
+            method: 'POST',
+            headers,
+            body: JSON.stringify(requestPayload),
+          });
+          if (res.ok) {
+            const data = await res.json();
+            const parsed = parseGeminiJsonResponse(data);
+            if (parsed) {
+              return { ...parsed, _engine: `vertex-${modelId}` };
+            }
+          } else {
+            const errText = await res.text().catch(() => '');
+            console.warn(`[WhatsApp Agent] Vertex AI (${modelId}) HTTP ${res.status}: ${errText.slice(0, 220)}`);
           }
-        } else {
-          const errText = await res.text().catch(() => '');
-          console.warn(`[WhatsApp Agent] Vertex AI (${modelId}) HTTP ${res.status}: ${errText.slice(0, 220)}`);
+        } catch (err) {
+          console.warn(`[WhatsApp Agent] Vertex AI (${modelId}) error:`, err.message);
         }
       }
     }
@@ -755,7 +804,27 @@ function generateDeterministicReply(userMessage, session, liveCatalog) {
     };
   }
 
-  if (vertical && !askedForCompany) {
+  const confirmsLater =
+    norm.includes('confirmarte despues') ||
+    norm.includes('te confirmo despues') ||
+    norm.includes('te confirmo por ahi') ||
+    norm.includes('confirmarte por ahi') ||
+    norm.includes('te confirmo por mail') ||
+    norm.includes('te confirmo luego');
+
+  if (confirmsLater) {
+    return {
+      reply: `¡Por supuesto${greetName}! Revisalo con total tranquilidad y confirmame cuando te quede cómodo, ya sea por mail o por este mismo WhatsApp.\n\nSi en algún momento querés bloquear 15 minutos sin vueltas, solo escribime *"agendar"* y te paso los horarios libres al instante. ¡Quedo a las órdenes!`,
+      verticalSlug: detectedSlug,
+      companyName: detectedCompany,
+      monthlyVolume: detectedVolume,
+      estimatedBudgetUsd: detectedBudget || (vertical ? vertical.baseMonthlyUsd : 1500),
+      wantsHuman: false,
+      isQualified: true,
+    };
+  }
+
+  if (vertical && !askedForCompany && (session.turns || 0) < 2) {
     const firstDeliverable = vertical.deliverables?.[0]
       ? `\n• *Beneficio clave:* ${vertical.deliverables[0]}.`
       : '';
@@ -918,9 +987,16 @@ export async function processWhatsAppIncoming({
     { role: 'agent', text: String(decision.reply).slice(0, 1000), at: now },
   ].slice(-14);
 
+  const detectedEmail =
+    (decision.contactEmail && extractEmail(decision.contactEmail)) ||
+    extractEmail(text) ||
+    session.contactEmail ||
+    null;
+
   const nextSession = {
     phone: cleanPhone,
     contactName: (contactName || session.contactName || `WhatsApp +${cleanPhone}`).slice(0, 120),
+    contactEmail: resetCtx ? null : detectedEmail,
     verticalSlug: resetCtx ? null : decision.verticalSlug || session.verticalSlug || null,
     companyName: resetCtx ? null : decision.companyName || session.companyName || null,
     monthlyVolume: resetCtx ? null : decision.monthlyVolume || session.monthlyVolume || null,
@@ -982,11 +1058,19 @@ export async function processWhatsAppIncoming({
           )
         : baseAdminNote;
 
+      const resolvedEmail =
+        nextSession.contactEmail ||
+        (existingProp.exists &&
+          existingProp.data()?.contactEmail &&
+          !String(existingProp.data().contactEmail).endsWith('@vektor-agents.cloud.run') &&
+          existingProp.data().contactEmail) ||
+        `wa.${cleanPhone}@vektor-agents.cloud.run`;
+
       await propRef.set(
         {
           ownerId: `whatsapp_${cleanPhone}`,
           contactName: nextSession.contactName.slice(0, 120),
-          contactEmail: `wa.${cleanPhone}@vektor-agents.cloud.run`,
+          contactEmail: resolvedEmail,
           companyName: nextCompany.slice(0, 120),
           companySize: '11-50',
           country: cleanPhone.startsWith('598') ? 'Uruguay' : 'Otro (LATAM / Global)',
@@ -1111,12 +1195,20 @@ export async function probeVertexAi() {
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({
-          contents: [{ role: 'user', parts: [{ text: 'Responde solo JSON {"ok":true}' }] }],
-          generationConfig: { maxOutputTokens: 32, responseMimeType: 'application/json' },
+          contents: [{ role: 'user', parts: [{ text: 'Responde un saludo breve diciendo "ok".' }] }],
+          generationConfig: {
+            maxOutputTokens: 120,
+            responseMimeType: 'application/json',
+            responseSchema: GEMINI_RESPONSE_SCHEMA,
+          },
         }),
       });
       if (res.ok) {
-        return { status: 'ready', engine: `vertex-${modelId}`, location: vertexLocation, error: null };
+        const data = await res.json();
+        const parsed = parseGeminiJsonResponse(data);
+        if (parsed) {
+          return { status: 'ready', engine: `vertex-${modelId}`, location: vertexLocation, error: null };
+        }
       }
       const errText = await res.text().catch(() => '');
       lastError = `${modelId} HTTP ${res.status}: ${errText.slice(0, 160)}`;
