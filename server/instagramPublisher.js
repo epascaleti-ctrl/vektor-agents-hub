@@ -345,6 +345,7 @@ export async function publishQueueItemById(adminDb, postId) {
 
 export async function runDueScheduledInstagramPosts(adminDb) {
   if (!adminDb) return { checked: 0, published: 0, results: [] };
+  await ensureInstagramQueueSeeded(adminDb);
   const snap = await adminDb
     .collection('instagramPosts')
     .where('status', '==', 'scheduled')
