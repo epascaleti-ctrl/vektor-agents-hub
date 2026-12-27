@@ -1146,10 +1146,93 @@ button {
   transform: translateY(-2px);
 }
 
+/* Android PWA Mobile CRM Navigation & Touch Lead Cards */
+.mobile-lead-cards {
+  display: none;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.mobile-lead-card {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-lg);
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  box-shadow: var(--shadow-sm);
+}
+
+.mobile-lead-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.mobile-crm-nav {
+  display: none;
+}
+
+@media (max-width: 768px) {
+  .desktop-table-wrap {
+    display: none;
+  }
+
+  .mobile-lead-cards {
+    display: flex;
+  }
+
+  .mobile-crm-nav {
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 55;
+    background: #0b1019;
+    border-top: 1px solid rgba(126, 226, 190, 0.22);
+    padding: 8px 4px calc(8px + env(safe-area-inset-bottom));
+    box-shadow: 0 -6px 24px rgba(0, 0, 0, 0.24);
+  }
+
+  .mobile-crm-nav-btn {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    background: transparent;
+    border: none;
+    color: #9ca5b4;
+    font-size: 10.5px;
+    font-weight: 600;
+    padding: 4px 2px;
+    cursor: pointer;
+    border-radius: 8px;
+  }
+
+  .mobile-crm-nav-btn.active {
+    color: #7ee2be;
+    background: rgba(16, 185, 129, 0.14);
+  }
+
+  .main-shell {
+    padding-bottom: calc(96px + env(safe-area-inset-bottom));
+  }
+
+  .floating-wa-btn {
+    bottom: calc(76px + env(safe-area-inset-bottom));
+  }
+}
+
 @media print {
   .topbar,
   .site-footer,
   .floating-wa-btn,
+  .mobile-crm-nav,
   .banner,
   button {
     display: none !important;

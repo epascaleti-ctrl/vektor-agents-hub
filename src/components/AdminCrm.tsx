@@ -1,5 +1,17 @@
 import { useMemo, useState } from 'react';
-import { RefreshCw, Save, ShieldAlert } from 'lucide-react';
+import {
+  BriefcaseBusiness,
+  Calculator,
+  Download,
+  Mail,
+  MessageCircle,
+  RefreshCw,
+  Save,
+  ShieldAlert,
+  SlidersHorizontal,
+  Smartphone,
+  Sparkles,
+} from 'lucide-react';
 import type { User } from 'firebase/auth';
 import { WhatsAppAgentConsole } from './WhatsAppAgentConsole';
 import { InstagramMarketing } from './InstagramMarketing';
@@ -11,12 +23,23 @@ import type {
   RoiQuote,
 } from '../types';
 
+type AdminSubTab =
+  | 'pipeline'
+  | 'cotizaciones'
+  | 'catalogo'
+  | 'whatsapp'
+  | 'instagram';
+
 interface AdminCrmProps {
   user: User | null;
   isAdmin: boolean;
   agents: AgentSolution[];
   proposals: CommercialProposal[];
   quotes: RoiQuote[];
+  initialSubTab?: AdminSubTab;
+  isStandaloneApp?: boolean;
+  canInstallApp?: boolean;
+  onInstallApp?: () => Promise<void> | void;
   onSignIn: () => void;
   onUpdateProposal: (
     proposalId: string,
@@ -52,20 +75,32 @@ function formatUsd(val: number): string {
   }).format(val);
 }
 
+function extractPhoneFromProposal(p: CommercialProposal): string | null {
+  if (p.id.startsWith('wa_')) {
+    const digits = p.id.replace(/^wa_/, '').replace(/[^\d]/g, '');
+    if (digits.length >= 8) return digits;
+  }
+  const match = `${p.notes || ''} ${p.adminNotes || ''}`.match(/\+?(\d{9,15})/);
+  return match ? match[1] : null;
+}
+
 export function AdminCrm({
   user,
   isAdmin,
   agents,
   proposals,
   quotes,
+  initialSubTab = 'pipeline',
+  isStandaloneApp = false,
+  canInstallApp = false,
+  onInstallApp,
   onSignIn,
   onUpdateProposal,
   onUpdateAgent,
   onSeedCatalog,
 }: AdminCrmProps) {
-  const [subTab, setSubTab] = useState<
-    'pipeline' | 'cotizaciones' | 'catalogo' | 'whatsapp' | 'instagram'
-  >('pipeline');
+  const [subTab, setSubTab] = useState<AdminSubTab>(initialSubTab);
+  const [showInstallHelp, setShowInstallHelp] = useState(false);
   const [statusFilter, setStatusFilter] = useState<'todos' | ProposalStatus>(
     'todos'
   );
@@ -150,24 +185,66 @@ export function AdminCrm({
             tarifas de las 10 verticales de agentes IA.
           </p>
         </div>
-        <button
-          id="btn-admin-sync-catalog"
-          type="button"
-          className="btn btn-secondary btn-sm"
-          disabled={seeding}
-          onClick={async () => {
-            setSeeding(true);
-            try {
-              await onSeedCatalog();
-            } finally {
-              setSeeding(false);
-            }
-          }}
-        >
-          <RefreshCw size={14} />
-          {seeding ? 'Sincronizando...' : 'Sincronizar catálogo base (10)'}
-        </button>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+          {isStandaloneApp ? (
+            <span
+              className="status-badge status-ganado"
+              style={{ padding: '7px 12px', gap: 6 }}
+            >
+              <Smartphone size={14} />
+              App Android activa
+            </span>
+          ) : canInstallApp && onInstallApp ? (
+            <button
+              id="btn-install-android-crm"
+              type="button"
+              className="btn btn-emerald btn-sm"
+              onClick={() => void onInstallApp()}
+            >
+              <Download size={14} />
+              Instalar App Android
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="btn btn-emerald btn-sm"
+              onClick={() => setShowInstallHelp((v) => !v)}
+            >
+              <Smartphone size={14} />
+              Instalar en Android
+            </button>
+          )}
+          <button
+            id="btn-admin-sync-catalog"
+            type="button"
+            className="btn btn-secondary btn-sm"
+            disabled={seeding}
+            onClick={async () => {
+              setSeeding(true);
+              try {
+                await onSeedCatalog();
+              } finally {
+                setSeeding(false);
+              }
+            }}
+          >
+            <RefreshCw size={14} />
+            {seeding ? 'Sincronizando...' : 'Sincronizar catálogo (10)'}
+          </button>
+        </div>
       </div>
+
+      {showInstallHelp && !isStandaloneApp && (
+        <div className="banner banner-success" style={{ marginBottom: 16 }}>
+          <span>
+            <strong>Para instalar Vektor CRM en tu Android:</strong> abrí{' '}
+            <code>vektor-agents.cloud.run/crm</code> en <strong>Chrome</strong> →
+            tocá el menú <strong>⋮</strong> (arriba a la derecha) →{' '}
+            <strong>&quot;Instalar app&quot;</strong> o{' '}
+            <strong>&quot;Agregar a la pantalla principal&quot;</strong>.
+          </span>
+        </div>
+      )}
 
       <div className="kpi-strip">
         <div className="kpi-card">
@@ -255,127 +332,274 @@ export function AdminCrm({
       </div>
 
       {subTab === 'pipeline' && (
-        <div className="table-wrap">
-          {filteredProposals.length === 0 ? (
-            <div className="empty-state" style={{ border: 'none' }}>
-              <p style={{ margin: 0 }}>
-                No hay propuestas en este estado todavía.
-              </p>
-            </div>
-          ) : (
-            <table className="data-table">
-              <thead>
-                <tr>
-                  <th>Cliente / Empresa</th>
-                  <th>Verticales</th>
-                  <th>Presupuesto / mes</th>
-                  <th>Etapa</th>
-                  <th>Notas internas CRM</th>
-                  <th>Guardar</th>
-                </tr>
-              </thead>
-              <tbody>
-                {filteredProposals.map((p) => {
-                  const draft = proposalDrafts[p.id] || {
-                    status: p.status,
-                    adminNotes: p.adminNotes || '',
-                  };
-                  return (
-                    <tr key={p.id}>
-                      <td>
-                        <strong>{p.companyName}</strong>
-                        <div style={{ fontSize: 12.5 }}>
-                          {p.contactName} · {p.contactEmail}
-                        </div>
-                        <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
-                          {p.country} · {p.companySize} · {p.pricingPreference}
-                        </div>
-                        <div
-                          style={{
-                            fontSize: 12,
-                            color: 'var(--text-secondary)',
-                            marginTop: 6,
-                          }}
-                        >
-                          “{p.notes}”
-                        </div>
-                      </td>
-                      <td>
-                        <span className="mono" style={{ fontSize: 12 }}>
-                          {p.selectedAgentIds.length} vertical(es)
-                        </span>
-                        {p.selectedAgentIds.map((slug) => (
-                          <div key={slug} style={{ fontSize: 12 }}>
-                            • {slug}
+        <>
+          <div className="table-wrap desktop-table-wrap">
+            {filteredProposals.length === 0 ? (
+              <div className="empty-state" style={{ border: 'none' }}>
+                <p style={{ margin: 0 }}>
+                  No hay propuestas en este estado todavía.
+                </p>
+              </div>
+            ) : (
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th>Cliente / Empresa</th>
+                    <th>Verticales</th>
+                    <th>Presupuesto / mes</th>
+                    <th>Etapa</th>
+                    <th>Notas internas CRM</th>
+                    <th>Guardar</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {filteredProposals.map((p) => {
+                    const draft = proposalDrafts[p.id] || {
+                      status: p.status,
+                      adminNotes: p.adminNotes || '',
+                    };
+                    return (
+                      <tr key={p.id}>
+                        <td>
+                          <strong>{p.companyName}</strong>
+                          <div style={{ fontSize: 12.5 }}>
+                            {p.contactName} · {p.contactEmail}
                           </div>
-                        ))}
-                      </td>
-                      <td className="mono">{formatUsd(p.estimatedBudgetUsd)}</td>
-                      <td>
-                        <select
-                          className="select"
-                          style={{ minWidth: 155, padding: '7px 9px' }}
-                          value={draft.status}
-                          onChange={(e) =>
-                            setProposalDrafts((prev) => ({
-                              ...prev,
-                              [p.id]: {
-                                ...draft,
-                                status: e.target.value as ProposalStatus,
-                              },
-                            }))
-                          }
-                        >
-                          {PIPELINE_STAGES.map((st) => (
-                            <option key={st} value={st}>
-                              {st}
-                            </option>
+                          <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                            {p.country} · {p.companySize} · {p.pricingPreference}
+                          </div>
+                          <div
+                            style={{
+                              fontSize: 12,
+                              color: 'var(--text-secondary)',
+                              marginTop: 6,
+                            }}
+                          >
+                            “{p.notes}”
+                          </div>
+                        </td>
+                        <td>
+                          <span className="mono" style={{ fontSize: 12 }}>
+                            {p.selectedAgentIds.length} vertical(es)
+                          </span>
+                          {p.selectedAgentIds.map((slug) => (
+                            <div key={slug} style={{ fontSize: 12 }}>
+                              • {slug}
+                            </div>
                           ))}
-                        </select>
-                      </td>
-                      <td>
-                        <textarea
-                          className="textarea"
-                          style={{ minHeight: 62, minWidth: 210 }}
-                          placeholder="Próximo paso, responsable o descuento..."
-                          value={draft.adminNotes}
-                          onChange={(e) =>
-                            setProposalDrafts((prev) => ({
-                              ...prev,
-                              [p.id]: { ...draft, adminNotes: e.target.value },
-                            }))
-                          }
-                        />
-                      </td>
-                      <td>
-                        <button
-                          type="button"
-                          className="btn btn-emerald btn-sm"
-                          disabled={savingId === p.id}
-                          onClick={async () => {
-                            setSavingId(p.id);
-                            try {
-                              await onUpdateProposal(
-                                p.id,
-                                draft.status,
-                                draft.adminNotes
-                              );
-                            } finally {
-                              setSavingId(null);
+                        </td>
+                        <td className="mono">{formatUsd(p.estimatedBudgetUsd)}</td>
+                        <td>
+                          <select
+                            className="select"
+                            style={{ minWidth: 155, padding: '7px 9px' }}
+                            value={draft.status}
+                            onChange={(e) =>
+                              setProposalDrafts((prev) => ({
+                                ...prev,
+                                [p.id]: {
+                                  ...draft,
+                                  status: e.target.value as ProposalStatus,
+                                },
+                              }))
                             }
-                          }}
-                        >
-                          <Save size={14} />
-                          {savingId === p.id ? '...' : 'Guardar'}
-                        </button>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          )}
-        </div>
+                          >
+                            {PIPELINE_STAGES.map((st) => (
+                              <option key={st} value={st}>
+                                {st}
+                              </option>
+                            ))}
+                          </select>
+                        </td>
+                        <td>
+                          <textarea
+                            className="textarea"
+                            style={{ minHeight: 62, minWidth: 210 }}
+                            placeholder="Próximo paso, responsable o descuento..."
+                            value={draft.adminNotes}
+                            onChange={(e) =>
+                              setProposalDrafts((prev) => ({
+                                ...prev,
+                                [p.id]: { ...draft, adminNotes: e.target.value },
+                              }))
+                            }
+                          />
+                        </td>
+                        <td>
+                          <button
+                            type="button"
+                            className="btn btn-emerald btn-sm"
+                            disabled={savingId === p.id}
+                            onClick={async () => {
+                              setSavingId(p.id);
+                              try {
+                                await onUpdateProposal(
+                                  p.id,
+                                  draft.status,
+                                  draft.adminNotes
+                                );
+                              } finally {
+                                setSavingId(null);
+                              }
+                            }}
+                          >
+                            <Save size={14} />
+                            {savingId === p.id ? '...' : 'Guardar'}
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            )}
+          </div>
+
+          <div className="mobile-lead-cards">
+            {filteredProposals.length === 0 ? (
+              <div className="empty-state">
+                <p style={{ margin: 0 }}>
+                  No hay propuestas en este estado todavía.
+                </p>
+              </div>
+            ) : (
+              filteredProposals.map((p) => {
+                const draft = proposalDrafts[p.id] || {
+                  status: p.status,
+                  adminNotes: p.adminNotes || '',
+                };
+                const phone = extractPhoneFromProposal(p);
+                const hasRealEmail =
+                  p.contactEmail &&
+                  !p.contactEmail.endsWith('@vektor-agents.cloud.run');
+                return (
+                  <article key={p.id} className="mobile-lead-card">
+                    <div className="mobile-lead-head">
+                      <div>
+                        <strong style={{ fontSize: 15 }}>{p.companyName}</strong>
+                        <div style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>
+                          {p.contactName} · {p.country}
+                        </div>
+                      </div>
+                      <span className="mono" style={{ fontWeight: 700, color: 'var(--accent-emerald)' }}>
+                        {formatUsd(p.estimatedBudgetUsd)}/m
+                      </span>
+                    </div>
+
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                      <span className={`status-badge status-${p.status}`}>
+                        {p.status}
+                      </span>
+                      {p.selectedAgentIds.map((slug) => (
+                        <span key={slug} className="status-badge">
+                          {slug}
+                        </span>
+                      ))}
+                    </div>
+
+                    {p.notes && (
+                      <p style={{ margin: 0, fontSize: 12.5, color: 'var(--text-secondary)', lineHeight: 1.45 }}>
+                        “{p.notes}”
+                      </p>
+                    )}
+
+                    {(phone || hasRealEmail) && (
+                      <div style={{ display: 'flex', gap: 8 }}>
+                        {phone && (
+                          <a
+                            href={`https://wa.me/${phone}`}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="btn btn-emerald btn-sm"
+                            style={{ flex: 1, justifyContent: 'center' }}
+                          >
+                            <MessageCircle size={14} />
+                            WhatsApp
+                          </a>
+                        )}
+                        {hasRealEmail && (
+                          <a
+                            href={`mailto:${p.contactEmail}`}
+                            className="btn btn-secondary btn-sm"
+                            style={{ flex: 1, justifyContent: 'center' }}
+                          >
+                            <Mail size={14} />
+                            Email
+                          </a>
+                        )}
+                      </div>
+                    )}
+
+                    <div className="form-group" style={{ marginBottom: 0 }}>
+                      <label className="form-label" style={{ fontSize: 11.5 }}>
+                        Etapa comercial
+                      </label>
+                      <select
+                        className="select"
+                        value={draft.status}
+                        onChange={(e) =>
+                          setProposalDrafts((prev) => ({
+                            ...prev,
+                            [p.id]: {
+                              ...draft,
+                              status: e.target.value as ProposalStatus,
+                            },
+                          }))
+                        }
+                      >
+                        {PIPELINE_STAGES.map((st) => (
+                          <option key={st} value={st}>
+                            {st}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div className="form-group" style={{ marginBottom: 0 }}>
+                      <label className="form-label" style={{ fontSize: 11.5 }}>
+                        Notas CRM
+                      </label>
+                      <textarea
+                        className="textarea"
+                        rows={2}
+                        placeholder="Próximo paso o seguimiento..."
+                        value={draft.adminNotes}
+                        onChange={(e) =>
+                          setProposalDrafts((prev) => ({
+                            ...prev,
+                            [p.id]: { ...draft, adminNotes: e.target.value },
+                          }))
+                        }
+                      />
+                    </div>
+
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      style={{ width: '100%' }}
+                      disabled={savingId === p.id}
+                      onClick={async () => {
+                        setSavingId(p.id);
+                        try {
+                          await onUpdateProposal(
+                            p.id,
+                            draft.status,
+                            draft.adminNotes
+                          );
+                        } finally {
+                          setSavingId(null);
+                        }
+                      }}
+                    >
+                      <Save size={14} />
+                      {savingId === p.id ? 'Guardando...' : 'Guardar cambios'}
+                    </button>
+                  </article>
+                );
+              })
+            )}
+          </div>
+        </>
       )}
 
       {subTab === 'cotizaciones' && (
@@ -555,6 +779,49 @@ export function AdminCrm({
 
       {subTab === 'whatsapp' && <WhatsAppAgentConsole user={user} />}
       {subTab === 'instagram' && <InstagramMarketing user={user} />}
+
+      <nav className="mobile-crm-nav" aria-label="Navegación móvil CRM">
+        <button
+          type="button"
+          className={`mobile-crm-nav-btn ${subTab === 'pipeline' ? 'active' : ''}`}
+          onClick={() => setSubTab('pipeline')}
+        >
+          <BriefcaseBusiness size={18} />
+          <span>Leads ({proposals.length})</span>
+        </button>
+        <button
+          type="button"
+          className={`mobile-crm-nav-btn ${subTab === 'cotizaciones' ? 'active' : ''}`}
+          onClick={() => setSubTab('cotizaciones')}
+        >
+          <Calculator size={18} />
+          <span>Cotiz.</span>
+        </button>
+        <button
+          type="button"
+          className={`mobile-crm-nav-btn ${subTab === 'catalogo' ? 'active' : ''}`}
+          onClick={() => setSubTab('catalogo')}
+        >
+          <SlidersHorizontal size={18} />
+          <span>Tarifas</span>
+        </button>
+        <button
+          type="button"
+          className={`mobile-crm-nav-btn ${subTab === 'whatsapp' ? 'active' : ''}`}
+          onClick={() => setSubTab('whatsapp')}
+        >
+          <MessageCircle size={18} />
+          <span>WhatsApp</span>
+        </button>
+        <button
+          type="button"
+          className={`mobile-crm-nav-btn ${subTab === 'instagram' ? 'active' : ''}`}
+          onClick={() => setSubTab('instagram')}
+        >
+          <Sparkles size={18} />
+          <span>IG Reels</span>
+        </button>
+      </nav>
     </section>
   );
 }

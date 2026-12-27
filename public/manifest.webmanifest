@@ -1,0 +1,55 @@
+{
+  "id": "/crm",
+  "name": "Vektor IA CRM — Vortex IA",
+  "short_name": "Vektor CRM",
+  "description": "App móvil del CRM comercial de Vektor IA (Vortex IA): Pipeline de leads, Agenda autónoma, Agente WhatsApp y Publicador de Instagram @vortexiauy4.",
+  "start_url": "/crm?source=pwa",
+  "scope": "/",
+  "display": "standalone",
+  "display_override": ["standalone", "minimal-ui"],
+  "orientation": "portrait-primary",
+  "background_color": "#0b1019",
+  "theme_color": "#0b1019",
+  "lang": "es-UY",
+  "categories": ["business", "productivity"],
+  "icons": [
+    {
+      "src": "/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Pipeline CRM",
+      "short_name": "Pipeline",
+      "url": "/crm?section=pipeline",
+      "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }]
+    },
+    {
+      "name": "WhatsApp y Agenda",
+      "short_name": "WhatsApp",
+      "url": "/crm?section=whatsapp",
+      "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }]
+    },
+    {
+      "name": "Marketing IG (@vortexiauy4)",
+      "short_name": "Instagram",
+      "url": "/crm?section=instagram",
+      "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }]
+    }
+  ]
+}

@@ -69,8 +69,66 @@ interface BannerNotice {
   standaloneUrl?: string;
 }
 
+interface BeforeInstallPromptEvent extends Event {
+  prompt: () => Promise<void>;
+  userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
+}
+
+type AdminSectionKey =
+  | 'pipeline'
+  | 'cotizaciones'
+  | 'catalogo'
+  | 'whatsapp'
+  | 'instagram';
+
+function detectInitialTab(): ActiveTab {
+  if (typeof window === 'undefined') return 'catalogo';
+  const path = window.location.pathname.toLowerCase();
+  const params = new URLSearchParams(window.location.search);
+  const isStandalone =
+    window.matchMedia?.('(display-mode: standalone)').matches ||
+    (window.navigator as Navigator & { standalone?: boolean }).standalone === true;
+  if (
+    path === '/crm' ||
+    path.startsWith('/crm/') ||
+    params.get('app') === 'crm' ||
+    params.get('source') === 'pwa' ||
+    isStandalone
+  ) {
+    return 'admin';
+  }
+  return 'catalogo';
+}
+
+function detectInitialAdminSection(): AdminSectionKey {
+  if (typeof window === 'undefined') return 'pipeline';
+  const sec = new URLSearchParams(window.location.search).get('section');
+  if (
+    sec === 'pipeline' ||
+    sec === 'cotizaciones' ||
+    sec === 'catalogo' ||
+    sec === 'whatsapp' ||
+    sec === 'instagram'
+  ) {
+    return sec;
+  }
+  return 'pipeline';
+}
+
 export function App() {
-  const [activeTab, setActiveTab] = useState<ActiveTab>('catalogo');
+  const [activeTab, setActiveTab] = useState<ActiveTab>(detectInitialTab);
+  const [initialAdminSection] = useState<AdminSectionKey>(
+    detectInitialAdminSection
+  );
+  const [isStandaloneApp, setIsStandaloneApp] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    return (
+      window.matchMedia?.('(display-mode: standalone)').matches ||
+      (window.navigator as Navigator & { standalone?: boolean }).standalone === true
+    );
+  });
+  const [installPromptEvent, setInstallPromptEvent] =
+    useState<BeforeInstallPromptEvent | null>(null);
   const [user, setUser] = useState<User | null>(null);
   const [isAdmin, setIsAdmin] = useState(false);
 
@@ -89,6 +147,36 @@ export function App() {
   const [proposalPrefill, setProposalPrefill] =
     useState<ProposalPrefill | null>(null);
   const [banner, setBanner] = useState<BannerNotice | null>(null);
+
+  useEffect(() => {
+    const onBeforeInstall = (e: Event) => {
+      e.preventDefault();
+      setInstallPromptEvent(e as BeforeInstallPromptEvent);
+    };
+    const onInstalled = () => {
+      setInstallPromptEvent(null);
+      setIsStandaloneApp(true);
+      setBanner({
+        kind: 'success',
+        text: '¡Vektor CRM instalado en tu celular! Abrilo desde el ícono en tu pantalla de inicio.',
+      });
+    };
+    window.addEventListener('beforeinstallprompt', onBeforeInstall);
+    window.addEventListener('appinstalled', onInstalled);
+    return () => {
+      window.removeEventListener('beforeinstallprompt', onBeforeInstall);
+      window.removeEventListener('appinstalled', onInstalled);
+    };
+  }, []);
+
+  async function handleInstallAndroidApp() {
+    if (!installPromptEvent) return;
+    await installPromptEvent.prompt();
+    const choice = await installPromptEvent.userChoice;
+    if (choice.outcome === 'accepted') {
+      setInstallPromptEvent(null);
+    }
+  }
 
   function openWhatsApp(message: string) {
     const base = WHATSAPP_BUSINESS_NUMBER
@@ -723,6 +811,10 @@ export function App() {
             agents={agents}
             proposals={allProposals}
             quotes={allQuotes}
+            initialSubTab={initialAdminSection}
+            isStandaloneApp={isStandaloneApp}
+            canInstallApp={Boolean(installPromptEvent)}
+            onInstallApp={handleInstallAndroidApp}
             onSignIn={handleSignInClick}
             onUpdateProposal={handleAdminUpdateProposal}
             onUpdateAgent={handleAdminUpdateAgent}
@@ -731,31 +823,35 @@ export function App() {
         )}
       </main>
 
-      <button
-        id="floating-whatsapp-cta"
-        type="button"
-        className="floating-wa-btn"
-        onClick={() =>
-          openWhatsApp(
-            'Hola! Estoy visitando Vektor IA (https://vektor-agents.cloud.run) y quiero consultar por el piloto de 14 días para mi empresa.'
-          )
-        }
-      >
-        <MessageCircle size={17} />
-        WhatsApp Comercial
-      </button>
+      {!(activeTab === 'admin' && isStandaloneApp) && (
+        <button
+          id="floating-whatsapp-cta"
+          type="button"
+          className="floating-wa-btn"
+          onClick={() =>
+            openWhatsApp(
+              'Hola! Estoy visitando Vektor IA (https://vektor-agents.cloud.run) y quiero consultar por el piloto de 14 días para mi empresa.'
+            )
+          }
+        >
+          <MessageCircle size={17} />
+          WhatsApp Comercial
+        </button>
+      )}
 
-      <footer className="site-footer">
-        <div className="footer-inner">
-          <span>
-            <strong>Vektor IA</strong> (desarrollado por <strong>Vortex IA</strong>) ·
-            Plataforma comercial B2B de agentes autónomos · Piloto 14 días (10 + 4).
-          </span>
-          <span className="mono" style={{ fontSize: 12 }}>
-            LATAM · España · Tarifas en USD
-          </span>
-        </div>
-      </footer>
+      {!(activeTab === 'admin' && isStandaloneApp) && (
+        <footer className="site-footer">
+          <div className="footer-inner">
+            <span>
+              <strong>Vektor IA</strong> (desarrollado por <strong>Vortex IA</strong>) ·
+              Plataforma comercial B2B de agentes autónomos · Piloto 14 días (10 + 4).
+            </span>
+            <span className="mono" style={{ fontSize: 12 }}>
+              LATAM · España · Tarifas en USD
+            </span>
+          </div>
+        </footer>
+      )}
     </>
   );
 }
