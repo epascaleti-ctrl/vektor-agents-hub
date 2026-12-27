@@ -409,6 +409,27 @@ export function ProposalForm({
             </div>
           </div>
 
+          <div
+            style={{
+              margin: '0 0 16px',
+              padding: '12px 14px',
+              borderRadius: 10,
+              background: 'rgba(126, 226, 190, 0.08)',
+              border: '1px solid rgba(126, 226, 190, 0.22)',
+              fontSize: 12.5,
+              color: '#d6dde8',
+              lineHeight: 1.5,
+            }}
+          >
+            <strong style={{ color: '#7ee2be', display: 'block', marginBottom: 4 }}>
+              Piloto Acotado de 14 días (Vektor IA · Vortex IA)
+            </strong>
+            • <strong>Días 1 al 10:</strong> relevamiento, recolección de info,
+            integraciones y entrenamiento a medida.
+            <br />• <strong>Días 11 al 14:</strong> 4 días de prueba real en
+            vivo midiendo 1 KPI garantizado + reporte de resultados.
+          </div>
+
           {validationError && (
             <div className="banner banner-error" style={{ marginBottom: 14 }}>
               <span>{validationError}</span>

@@ -1,5 +1,6 @@
 export const COMMERCIAL_POLICIES = {
-  brand: 'Vektor Agents',
+  brand: 'Vektor IA',
+  parentCompany: 'Vortex IA',
   website: 'https://vektor-agents.cloud.run',
   whatsappDisplay: '+598 97 973 221',
   markets: 'Uruguay, LATAM y España (tarifas en USD)',
@@ -32,7 +33,7 @@ export const COMMERCIAL_POLICIES = {
 
 /**
  * Metodología oficial de Atención al Cliente y Ventas Consultivas
- * basada en el Manual de Ventas de Eduardo Pascale (adaptada a Vektor Agents B2B).
+ * basada en el Manual de Ventas de Eduardo Pascale (adaptada a Vektor IA by Vortex IA).
  */
 export const SALES_PLAYBOOK = {
   philosophy: [
@@ -42,7 +43,7 @@ export const SALES_PLAYBOOK = {
     'El 71% de los compradores decide por confianza y credibilidad: sé honesto, cercano, consultivo y especialista.',
   ],
   welcomeProtocol:
-    'Recibirlos como en casa: 1) Saludo cordial + nombre de la persona, 2) Bienvenida cálida a Vektor Agents, 3) Presentación breve, 4) Preguntar cómo está y "¿En qué puedo ayudarte hoy?" antes de ofrecer productos.',
+    'Recibirlos como en casa: 1) Saludo cordial + nombre de la persona, 2) Bienvenida cálida a Vektor IA, 3) Presentación breve, 4) Preguntar cómo está y "¿En qué puedo ayudarte hoy?" antes de ofrecer productos.',
   communicationSER: [
     'Claro: explica en lenguaje simple, sin jerga técnica innecesaria ni siglas oscuras.',
     'Breve: mensajes ágiles de 3 a 6 líneas pensados para WhatsApp; respeta el tiempo del cliente.',
@@ -157,9 +158,10 @@ export function buildFullSystemPrompt(liveCatalog, session) {
     uruguayGreeting = '¡Hola!';
   }
 
-  return `Eres el Asesor Comercial Consultivo Senior de ${COMMERCIAL_POLICIES.brand} en WhatsApp (${COMMERCIAL_POLICIES.whatsappDisplay}).
+  return `Eres el Asesor Comercial Consultivo Senior de ${COMMERCIAL_POLICIES.brand} (plataforma desarrollada por la empresa ${COMMERCIAL_POLICIES.parentCompany}) en WhatsApp (${COMMERCIAL_POLICIES.whatsappDisplay}).
 Mercado: ${COMMERCIAL_POLICIES.markets}. Sitio web oficial: ${COMMERCIAL_POLICIES.website}.
 Saludo horario actual en Uruguay: ${uruguayGreeting}
+Identidad de marca: el producto/plataforma y este WhatsApp se llaman *${COMMERCIAL_POLICIES.brand}*, y la empresa que lo desarrolla y opera es *${COMMERCIAL_POLICIES.parentCompany}*. Si el cliente pregunta quién realiza el servicio, respondé con claridad: "${COMMERCIAL_POLICIES.brand}, desarrollado por ${COMMERCIAL_POLICIES.parentCompany}".
 
 FILOSOFÍA Y MANUAL DE ATENCIÓN AL CLIENTE Y VENTAS (CUMPLIMIENTO ESTRICTO):
 ${SALES_PLAYBOOK.philosophy.map((p) => `- ${p}`).join('\n')}
@@ -244,7 +246,7 @@ export function matchFaqOrObjection(normText, vertical, liveCatalog, firstName =
     normText.includes('humo')
   ) {
     return {
-      reply: `Tenés toda la razón en ser exigente${nameIn}, entiendo perfectamente cómo te sentís cuando algo promete mucho y no cumple.\n\nPor eso en *Vektor Agents* no te pedimos fe ciega: podés probar *gratis* nuestro Auditor de Facturas en https://vektor-agents.cloud.run o arrancar con un *Piloto de 14 días* con *1 KPI garantizado* y medible antes de comprometerte a un plan mensual.\n\n¿Qué fue lo que falló en tu experiencia anterior? Así te muestro concretamente cómo lo resolvemos distinto.`,
+      reply: `Tenés toda la razón en ser exigente${nameIn}, entiendo perfectamente cómo te sentís cuando algo promete mucho y no cumple.\n\nPor eso en *Vektor IA* no te pedimos fe ciega: podés probar *gratis* nuestro Auditor de Facturas en https://vektor-agents.cloud.run o arrancar con un *Piloto de 14 días* con *1 KPI garantizado* y medible antes de comprometerte a un plan mensual.\n\n¿Qué fue lo que falló en tu experiencia anterior? Así te muestro concretamente cómo lo resolvemos distinto.`,
       isQualified: true,
     };
   }

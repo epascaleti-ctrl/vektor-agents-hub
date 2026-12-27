@@ -668,7 +668,7 @@ function generateDeterministicReply(userMessage, session, liveCatalog) {
   if (smallTalk === 'greeting') {
     const timeGreet = getUruguayTimeGreeting();
     return {
-      reply: `${timeGreet}${greetName}! 👋 Bienvenido a *Vektor Agents*.\n\nSoy tu asesor comercial de *Vektor Agents*. ¿Cómo estás? Contame con total confianza: ¿en qué te puedo ayudar hoy?`,
+      reply: `${timeGreet}${greetName}! 👋 Bienvenido a *Vektor IA*.\n\nSoy tu asesor comercial de *Vektor IA*. ¿Cómo estás? Contame con total confianza: ¿en qué te puedo ayudar hoy?`,
       verticalSlug: null,
       companyName: null,
       monthlyVolume: null,
@@ -868,7 +868,7 @@ function generateDeterministicReply(userMessage, session, liveCatalog) {
   }
 
   return {
-    reply: `${commaName}gracias por escribirme. En *Vektor Agents* diseñamos soluciones de IA a medida para generar *ahorro* real y más ventas sin complicar a tu equipo.\n\nContame qué te gustaría resolver primero:\n• *#07* Detectar facturas duplicadas y errores de IVA (con prueba *gratis* en https://vektor-agents.cloud.run)\n• *#05* Atender clientes y cerrar ventas por WhatsApp 24/7\n• *#02* Optimizar pauta digital con control de presupuesto\n\nTambién podés escribir *"catalogo"* para ver las ${activeCatalog.length} soluciones o *"agendar"* para charlar 15 min.`,
+    reply: `${commaName}gracias por escribirme. En *Vektor IA* diseñamos soluciones de IA a medida para generar *ahorro* real y más ventas sin complicar a tu equipo.\n\nContame qué te gustaría resolver primero:\n• *#07* Detectar facturas duplicadas y errores de IVA (con prueba *gratis* en https://vektor-agents.cloud.run)\n• *#05* Atender clientes y cerrar ventas por WhatsApp 24/7\n• *#02* Optimizar pauta digital con control de presupuesto\n\nTambién podés escribir *"catalogo"* para ver las ${activeCatalog.length} soluciones o *"agendar"* para charlar 15 min.`,
     verticalSlug: null,
     companyName: detectedCompany,
     monthlyVolume: detectedVolume,

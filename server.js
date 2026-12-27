@@ -295,7 +295,7 @@ app.get('/privacidad', (_req, res) => {
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
-  <title>Política de Privacidad — Vektor Agents</title>
+  <title>Política de Privacidad — Vektor IA (Vortex IA)</title>
   <style>
     body{font-family:system-ui,-apple-system,sans-serif;max-width:760px;margin:40px auto;padding:0 20px;line-height:1.65;color:#111318;background:#f7f6f2}
     h1,h2{letter-spacing:-0.02em}
@@ -305,9 +305,9 @@ app.get('/privacidad', (_req, res) => {
 </head>
 <body>
   <div class="card">
-    <h1>Política de Privacidad — Vektor Agents</h1>
+    <h1>Política de Privacidad — Vektor IA (Vortex IA)</h1>
     <p><strong>Última actualización:</strong> 26 de diciembre de 2026</p>
-    <p><strong>Vektor Agents</strong> opera la plataforma comercial <a href="https://vektor-agents.cloud.run">vektor-agents.cloud.run</a> y sus canales oficiales de atención vía WhatsApp Business Cloud API.</p>
+    <p><strong>Vektor IA</strong>, plataforma desarrollada y operada por <strong>Vortex IA</strong>, brinda sus servicios comerciales en <a href="https://vektor-agents.cloud.run">vektor-agents.cloud.run</a> y a través de sus canales oficiales de atención vía WhatsApp Business Cloud API.</p>
     <h2>1. Datos que recopilamos</h2>
     <p>Recopilamos únicamente la información comercial que el usuario comparte voluntariamente al solicitar cotizaciones, pruebas de auditoría o escribirnos por WhatsApp: nombre, empresa, correo electrónico, número de teléfono y mensajes de consulta.</p>
     <h2>2. Finalidad del uso</h2>

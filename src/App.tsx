@@ -411,8 +411,8 @@ export function App() {
           >
             <span className="brand-mark">VK</span>
             <span>
-              <span className="brand-name">Vektor Agents</span>
-              <span className="brand-sub">Comercialización IA · 2027</span>
+              <span className="brand-name">Vektor IA</span>
+              <span className="brand-sub">Por Vortex IA · Agentes B2B</span>
             </span>
           </button>
 
@@ -737,7 +737,7 @@ export function App() {
         className="floating-wa-btn"
         onClick={() =>
           openWhatsApp(
-            'Hola! Estoy visitando Vektor Agents (https://vektor-agents.cloud.run) y quiero consultar por un piloto de agentes IA para mi empresa.'
+            'Hola! Estoy visitando Vektor IA (https://vektor-agents.cloud.run) y quiero consultar por el piloto de 14 días para mi empresa.'
           )
         }
       >
@@ -748,8 +748,8 @@ export function App() {
       <footer className="site-footer">
         <div className="footer-inner">
           <span>
-            <strong>Vektor Agents</strong> · Plataforma comercial B2B de agentes
-            autónomos con precios atados a resultados.
+            <strong>Vektor IA</strong> (desarrollado por <strong>Vortex IA</strong>) ·
+            Plataforma comercial B2B de agentes autónomos · Piloto 14 días (10 + 4).
           </span>
           <span className="mono" style={{ fontSize: 12 }}>
             LATAM · España · Tarifas en USD

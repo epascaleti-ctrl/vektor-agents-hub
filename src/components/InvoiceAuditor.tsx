@@ -431,7 +431,7 @@ export function InvoiceAuditor({
               className="btn btn-secondary btn-sm"
               onClick={() =>
                 onShareWhatsApp(
-                  `Hola! Probé el Auditor de Facturas de Vektor Agents con ${report.totalRows} facturas y detectó ${formatUsd(report.totalAtRiskUsd)} USD en alertas (${report.findings.length} hallazgos). Quiero coordinar una demo para automatizarlo en mi empresa.`
+                  `Hola! Probé el Auditor de Facturas de Vektor IA con ${report.totalRows} facturas y detectó ${formatUsd(report.totalAtRiskUsd)} USD en alertas (${report.findings.length} hallazgos). Quiero coordinar una demo para automatizarlo en mi empresa.`
                 )
               }
             >

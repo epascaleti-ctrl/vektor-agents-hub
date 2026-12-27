@@ -352,7 +352,7 @@ export function RoiCalculator({
             </div>
             <div className="bar-row" style={{ marginBottom: 0 }}>
               <div className="bar-meta">
-                <span>Inversión estimada con Vektor Agent</span>
+                <span>Inversión estimada con Vektor IA</span>
                 <strong className="mono">
                   {formatUsd(calc.estimatedMonthlyPriceUsd)}
                 </strong>
@@ -406,7 +406,7 @@ export function RoiCalculator({
               className="btn btn-secondary"
               onClick={() =>
                 onShareWhatsApp(
-                  `Hola! Simulé ${agent.name} en Vektor Agents${companyName.trim() ? ` para ${companyName.trim()}` : ''}: inversión estimada ${formatUsd(calc.estimatedMonthlyPriceUsd)}/mes, ahorro neto +${formatUsd(calc.projectedMonthlySavingsUsd)}/mes (ROI anual ${calc.projectedAnnualRoiPct}%). Quiero coordinar una demo.`
+                  `Hola! Simulé ${agent.name} en Vektor IA${companyName.trim() ? ` para ${companyName.trim()}` : ''}: inversión estimada ${formatUsd(calc.estimatedMonthlyPriceUsd)}/mes, ahorro neto +${formatUsd(calc.projectedMonthlySavingsUsd)}/mes (ROI anual ${calc.projectedAnnualRoiPct}%). Quiero coordinar una demo.`
                 )
               }
             >

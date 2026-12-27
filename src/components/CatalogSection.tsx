@@ -68,17 +68,17 @@ export function CatalogSection({
       <section className="hero-grid" aria-label="Propuesta de valor">
         <div>
           <p className="hero-kicker">
-            Portafolio Comercial de Agentes Autónomos · 2027
+            Vektor IA · Desarrollado por Vortex IA · Agentes B2B
           </p>
           <h1 className="hero-title">
             Agentes de IA que cobran por{' '}
             <span className="serif-accent">resultados medibles.</span>
           </h1>
           <p className="hero-lead">
-            Comercializamos e implementamos las 10 verticales de mayor retorno en
-            economía agéntica: desde micropagos en stablecoins y optimización de
-            pauta hasta prevención de fraude bancario, compras autónomas y
-            seguridad continua de software.
+            En <strong>Vektor IA</strong> (creado por <strong>Vortex IA</strong>)
+            comercializamos e implementamos las 10 verticales de mayor retorno en
+            economía agéntica: desde pagos autónomos y pauta digital hasta
+            auditoría contable, ventas por WhatsApp 24/7 y seguridad continua.
           </p>
           <div className="hero-actions">
             <button
@@ -109,11 +109,13 @@ export function CatalogSection({
               Probar demos interactivas
             </button>
           </div>
-          <p className="hero-thesis">
-            Principio 2027: construir agentes que resuelvan problemas concretos de
-            negocio —aumentar ingresos, reducir costos o mitigar riesgos— y atar
-            el precio del servicio al impacto verificable que entregan.
-          </p>
+          <div className="hero-thesis" aria-label="Estructura del Piloto de 14 días">
+            <strong>Piloto Acotado de 14 días (estructura en 2 etapas):</strong>{' '}
+            <strong>Días 1 al 10</strong> relevamos tu negocio, juntamos toda tu
+            información, reglas e integraciones y entrenamos el agente a medida;{' '}
+            <strong>Días 11 al 14</strong> realizamos <strong>4 días de prueba real en vivo</strong>{' '}
+            midiendo 1 KPI garantizado antes de pasar al plan mensual.
+          </div>
         </div>
 
         <aside className="hero-panel" aria-label="Indicadores de mercado 2027">
@@ -165,9 +167,9 @@ export function CatalogSection({
           </div>
 
           <div className="hero-panel-footer">
-            <span>Despliegue llave en mano para LATAM y España (USD)</span>
+            <span>Piloto 14 días: 10 días armado + 4 días prueba real</span>
             <strong className="mono" style={{ color: '#7ee2be' }}>
-              2–6 sem
+              10 + 4 d
             </strong>
           </div>
         </aside>
