@@ -774,7 +774,7 @@ function generateDeterministicReply(userMessage, session, liveCatalog) {
     const volText = detectedVolume ? `para *~${detectedVolume} operaciones/mes*` : 'para un volumen inicial';
     const companyLabel = detectedCompany ? ` para *${detectedCompany}*` : '';
     return {
-      reply: `${commaName}acá tenés los números claros${companyLabel} en *${vertical.name}* (${volText}):\n• *Plan por resultado:* desde *$${estimatedOutcome} USD/mes* (pensado para generar *ahorro* y ROI promedio ${vertical.avgRoiMultiplier}x).\n• *Suscripción estándar:* desde *$${vertical.baseMonthlyUsd} USD/mes*.\n• *Piloto Acotado de 14 días:* *$1,500 USD* pago único con *1 KPI garantizado*.\n\n¿Sentís que este esquema encaja con lo que buscás? Si querés, reservamos 15 min un *martes* o un *jueves* escribiendo *"agendar"*.`,
+      reply: `${commaName}acá tenés los números claros${companyLabel} en *${vertical.name}* (${volText}):\n• *Plan por resultado:* desde *$${estimatedOutcome} USD/mes* (pensado para generar *ahorro* y ROI promedio ${vertical.avgRoiMultiplier}x).\n• *Suscripción estándar:* desde *$${vertical.baseMonthlyUsd} USD/mes*.\n• *Piloto Acotado de 14 días:* *$1,500 USD* pago único (*10 días* de relevamiento/armado + *4 días* de prueba real en vivo con 1 KPI garantizado).\n\n¿Sentís que este esquema encaja con lo que buscás? Si querés, reservamos 15 min un *martes* o un *jueves* escribiendo *"agendar"*.`,
       verticalSlug: vertical.slug,
       companyName: detectedCompany,
       monthlyVolume: detectedVolume,
@@ -844,7 +844,7 @@ function generateDeterministicReply(userMessage, session, liveCatalog) {
     const v5 = activeCatalog.find((a) => a.slug === 'ventas-atencion-cliente');
     const v2 = activeCatalog.find((a) => a.slug === 'gestion-publicidad-digital');
     return {
-      reply: `Con gusto${greetName}, te paso nuestras referencias claras en USD (sin sorpresas y atadas a resultados):\n• *Piloto Garantizado de 14 días:* desde *$1,500 USD* pago único con 1 KPI medible.\n• *#07 Auditor de Facturas e IVA:* desde *$${v7?.baseMonthlyUsd ?? 1350}/mes* (podés probarlo *gratis* en la web).\n• *#05 Ventas y Soporte WhatsApp 24/7:* desde *$${v5?.baseMonthlyUsd ?? 1100}/mes*.\n• *#02 Publicidad Digital Autónoma:* desde *$${v2?.baseMonthlyUsd ?? 1450}/mes* (y *10% a 18% de ahorro* al combinar verticales).\n\n¿Por cuál de estas soluciones te gustaría empezar, o preferís que lo veamos 15 min un *martes* o un *jueves*?`,
+      reply: `Con gusto${greetName}, te paso nuestras referencias claras en USD (sin sorpresas y atadas a resultados):\n• *Piloto Garantizado de 14 días:* desde *$1,500 USD* pago único (*10 días* de relevamiento, info y armado + *4 días* de prueba real en vivo con 1 KPI medible).\n• *#07 Auditor de Facturas e IVA:* desde *$${v7?.baseMonthlyUsd ?? 1350}/mes* (podés probarlo *gratis* en la web).\n• *#05 Ventas y Soporte WhatsApp 24/7:* desde *$${v5?.baseMonthlyUsd ?? 1100}/mes*.\n• *#02 Publicidad Digital Autónoma:* desde *$${v2?.baseMonthlyUsd ?? 1450}/mes* (y *10% a 18% de ahorro* al combinar verticales).\n\n¿Por cuál de estas soluciones te gustaría empezar, o preferís que lo veamos 15 min un *martes* o un *jueves*?`,
       verticalSlug: null,
       companyName: detectedCompany,
       monthlyVolume: detectedVolume,

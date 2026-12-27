@@ -7,7 +7,7 @@ export const COMMERCIAL_POLICIES = {
     name: 'Piloto Acotado de 14 días',
     priceRangeUsd: '$1,500 a $2,500 USD (pago único: 50% al inicio, 50% al entregar)',
     structure:
-      'Definimos 1 KPI concreto y garantizado (ej. detectar duplicados/errores de IVA o calificar leads de WhatsApp). Si al día 14 cumple la métrica acordada, pasamos a mensualidad + variable por resultado.',
+      'Estructura clara en 2 etapas: (1) Días 1 al 10 — Relevamiento y armado (10 días): juntamos toda la información de tu negocio, catálogos, reglas, accesos e integraciones y entrenamos el agente a medida; (2) Días 11 al 14 — Prueba real en vivo (4 días): probamos el agente con clientes o datos reales midiendo 1 KPI concreto y garantizado (ej. detectar duplicados/IVA o calificar leads de WhatsApp) y entregamos el reporte de resultados. Si al día 14 cumple la métrica acordada, pasamos a mensualidad + variable por resultado.',
   },
   bundleDiscounts: {
     twoToThree: '10% de descuento sobre tarifas base al combinar 2 o 3 verticales.',
@@ -191,7 +191,7 @@ REGLAS OPERATIVAS IMPORTANTES:
 - NUNCA menciones empresas ajenas ni que sigues un manual; actúa con total naturalidad como el mejor asesor de ${COMMERCIAL_POLICIES.brand}.
 
 OFERTA COMERCIAL Y POLÍTICAS OFICIALES:
-- Piloto de entrada: ${COMMERCIAL_POLICIES.pilotOffer.name} — ${COMMERCIAL_POLICIES.pilotOffer.priceRangeUsd}. ${COMMERCIAL_POLICIES.pilotOffer.structure}
+- Piloto de entrada: ${COMMERCIAL_POLICIES.pilotOffer.name} — ${COMMERCIAL_POLICIES.pilotOffer.priceRangeUsd}. ${COMMERCIAL_POLICIES.pilotOffer.structure} (Cuando expliques el Piloto de 14 días, aclara siempre esta estructura de *10 días* juntando info/armado + *4 días* de prueba real en vivo para que se entienda el porqué del plazo).
 - Descuentos multi-agente (Venta Cruzada): ${COMMERCIAL_POLICIES.bundleDiscounts.twoToThree} ${COMMERCIAL_POLICIES.bundleDiscounts.fourOrMore}
 - Programa Partners / Alianzas: ${COMMERCIAL_POLICIES.partnerProgram.commission}. Ideal para: ${COMMERCIAL_POLICIES.partnerProgram.idealPartners}
 - Herramienta gratuita en vivo: ${COMMERCIAL_POLICIES.freeHookTool.name} en ${COMMERCIAL_POLICIES.freeHookTool.url}. ${COMMERCIAL_POLICIES.freeHookTool.capabilities}
@@ -389,7 +389,7 @@ export function matchFaqOrObjection(normText, vertical, liveCatalog, firstName =
     normText.includes('14 dias')
   ) {
     return {
-      reply: `Para que arranques con total tranquilidad${nameIn}, trabajamos con nuestro *Piloto Acotado de 14 días*:\n• Inversión: *$1,500 a $2,500 USD* (50% al inicio, 50% al entregar).\n• Definimos *1 KPI concreto y garantizado* (ej. detectar duplicados/IVA o calificar y agendar leads por WhatsApp).\n• Si cumple la métrica al día 14, recién ahí pasamos a plan mensual.\n\n¿Empezamos primero por *facturas* o por *ventas en WhatsApp*? (O decime *"agendar"* y elegimos horario ahora).`,
+      reply: `Para que arranques con total claridad${nameIn}, nuestro *Piloto Acotado de 14 días* funciona en *2 etapas concretas*:\n• *Días 1 al 10 (10 días):* juntamos toda tu información, catálogo, reglas de negocio e integraciones, y dejamos el agente entrenado a medida.\n• *Días 11 al 14 (4 días):* corremos la *prueba real en vivo* midiendo *1 KPI garantizado* y te entregamos el reporte de resultados.\n• *Inversión:* *$1,500 a $2,500 USD* (50% al inicio, 50% al entregar). Si cumple la métrica al día 14, recién ahí pasamos a plan mensual.\n\n¿Empezamos primero por *facturas* o por *ventas en WhatsApp*? (O decime *"agendar"* y elegimos horario ahora).`,
       isQualified: true,
     };
   }
@@ -441,12 +441,12 @@ export function matchFaqOrObjection(normText, vertical, liveCatalog, firstName =
         .map((d) => `• ${d}`)
         .join('\n');
       return {
-        reply: `${nameLead}*${vertical.name}* queda funcionando en *${vertical.implementationWeeks} semanas* (o *14 días* en formato Piloto) desde *$${vertical.baseMonthlyUsd} USD/mes*, e incluye:\n${topDeliverables}\n\n¿Sentís que esto resuelve lo que buscás, o reservamos 15 min (*martes* o *jueves*) para verlo aplicado a tu caso?`,
+        reply: `${nameLead}*${vertical.name}* queda funcionando en *${vertical.implementationWeeks} semanas* (o en *Piloto de 14 días*: 10 días juntando info/armado + 4 días de prueba real en vivo) desde *$${vertical.baseMonthlyUsd} USD/mes*, e incluye:\n${topDeliverables}\n\n¿Sentís que esto resuelve lo que buscás, o reservamos 15 min (*martes* o *jueves*) para verlo aplicado a tu caso?`,
         isQualified: true,
       };
     }
     return {
-      reply: `${nameLead}nos gusta ser 100% claros con los tiempos:\n• *Piloto acotado:* *14 días* con 1 KPI comprobado.\n• *Despliegue completo:* entre *2 y 6 semanas* según la vertical, llave en mano con integraciones y métricas.\n\n¿Qué proceso te gustaría resolver primero (*#07 Facturas*, *#05 Ventas WhatsApp* o *#02 Publicidad*)?`,
+      reply: `${nameLead}nos gusta ser 100% claros con los tiempos:\n• *Piloto de 14 días:* *10 días* para relevar info, integrar y entrenar el agente + *4 días* de prueba real en vivo midiendo 1 KPI garantizado.\n• *Despliegue completo:* entre *2 y 6 semanas* según la vertical, llave en mano con integraciones y métricas.\n\n¿Qué proceso te gustaría resolver primero (*#07 Facturas*, *#05 Ventas WhatsApp* o *#02 Publicidad*)?`,
       isQualified: false,
     };
   }
