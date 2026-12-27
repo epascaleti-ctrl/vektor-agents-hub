@@ -78,6 +78,39 @@ export function getDefaultInstagramQueue() {
       scheduledAt: buildScheduledIso(11, 11),
       order: 6,
     },
+    {
+      id: 'ig_reel_04_contables',
+      title: 'Reel #04 — Estudios Contables Uruguay (Auditor IVA 22% + Partner 15–20%)',
+      mediaType: 'REELS',
+      mediaUrl: `${BASE_URL}/marketing/reel_04_estudios_contables_uy.mp4`,
+      caption:
+        '¿Cuántas horas pierde tu estudio contable revisando facturas e IVA 22% a mano?\n\nCon Vektor IA (por Vortex IA) subís tu Excel/CSV y detectás duplicados, errores de IVA y desvíos en menos de 1 segundo — sin reemplazar al contador.\n\n🤝 Programa Partner Uruguay: 15% a 20% de comisión recurrente por cada empresa implementada.\n🚀 Piloto Acotado de 14 días (10 días relevamiento y armado + 4 días en vivo).\n\n👉 Probalo GRATIS en https://vektor-agents.cloud.run\n📲 WhatsApp directo: +598 97 973 221\n\n#EstudiosContables #ContadoresUruguay #IVA #VektorIA #VortexIA #AgentesIA #Uruguay #PyMEs',
+      status: 'scheduled',
+      scheduledAt: buildScheduledIso(13, 11),
+      order: 7,
+    },
+    {
+      id: 'ig_reel_05_inmobiliarias',
+      title: 'Reel #05 — Inmobiliarias Uruguay (WhatsApp 24/7 + Agenda de Visitas)',
+      mediaType: 'REELS',
+      mediaUrl: `${BASE_URL}/marketing/reel_05_inmobiliarias_whatsapp_uy.mp4`,
+      caption:
+        'Cuando un interesado escribe a tu inmobiliaria a las 22 hs y nadie responde, ya coordinó visita con otra.\n\nNuestro Agente IA de WhatsApp 24/7 responde en segundos, filtra venta o alquiler, presupuesto, zona y garantía, envía cotización al correo y agenda visitas directo en tu calendario.\n\n🧪 Piloto Acotado de 14 días (10 días cargando tu catálogo + 4 días de prueba real en vivo).\n\n📲 Probalo AHORA MISMO mandando "Hola" al +598 97 973 221\n🌐 https://vektor-agents.cloud.run\n\n#InmobiliariasUruguay #RealEstateUY #Montevideo #PuntaDelEste #WhatsAppIA #VektorIA #VortexIA',
+      status: 'scheduled',
+      scheduledAt: buildScheduledIso(15, 11),
+      order: 8,
+    },
+    {
+      id: 'ig_reel_06_clinicas',
+      title: 'Reel #06 — Clínicas y Consultorios Uruguay (Turnos y Atención 24/7)',
+      mediaType: 'REELS',
+      mediaUrl: `${BASE_URL}/marketing/reel_06_clinicas_turnos_whatsapp_uy.mp4`,
+      caption:
+        '¿Tu recepción colapsa con WhatsApps pidiendo turnos, horarios y precios?\n\nEl Agente IA de Vektor IA (por Vortex IA) atiende pacientes 24/7 con calidez, responde dudas frecuentes y coordina turnos automáticamente con invitación de calendario — sin perder consultas nocturnas.\n\n🚀 Piloto Acotado de 14 días (10 días de configuración con tus protocolos + 4 días reales en vivo).\n\n📲 Probalo hoy mandando "Hola" al +598 97 973 221\n🌐 https://vektor-agents.cloud.run\n\n#ClinicasUruguay #OdontologiaUY #MedicinaEstetica #SaludUruguay #WhatsAppIA #VektorIA #VortexIA',
+      status: 'scheduled',
+      scheduledAt: buildScheduledIso(17, 11),
+      order: 9,
+    },
   ];
 }
 
@@ -287,28 +320,31 @@ export async function ensureInstagramQueueSeeded(adminDb) {
   if (!adminDb) return getDefaultInstagramQueue();
   const col = adminDb.collection('instagramPosts');
   const existing = await col.get();
-  if (!existing.empty) {
-    return existing.docs
-      .map((d) => ({ id: d.id, ...d.data() }))
-      .sort((a, b) => (a.order ?? 99) - (b.order ?? 99));
+  const existingIds = new Set(existing.docs.map((d) => d.id));
+  const seeds = getDefaultInstagramQueue();
+  const missing = seeds.filter((item) => !existingIds.has(item.id));
+
+  if (missing.length > 0) {
+    const now = new Date().toISOString();
+    const batch = adminDb.batch();
+    for (const item of missing) {
+      batch.set(col.doc(item.id), {
+        ...item,
+        publishedAt: null,
+        igMediaId: null,
+        permalink: null,
+        lastError: null,
+        createdAt: now,
+        updatedAt: now,
+      });
+    }
+    await batch.commit();
   }
 
-  const now = new Date().toISOString();
-  const seeds = getDefaultInstagramQueue();
-  const batch = adminDb.batch();
-  for (const item of seeds) {
-    batch.set(col.doc(item.id), {
-      ...item,
-      publishedAt: null,
-      igMediaId: null,
-      permalink: null,
-      lastError: null,
-      createdAt: now,
-      updatedAt: now,
-    });
-  }
-  await batch.commit();
-  return seeds;
+  const refreshed = missing.length > 0 ? await col.get() : existing;
+  return refreshed.docs
+    .map((d) => ({ id: d.id, ...d.data() }))
+    .sort((a, b) => (a.order ?? 99) - (b.order ?? 99));
 }
 
 export async function publishQueueItemById(adminDb, postId) {

@@ -20,7 +20,7 @@ import {
   publishQueueItemById,
   runDueScheduledInstagramPosts,
 } from './server/instagramPublisher.js';
-import { getEmailProviderStatus } from './server/emailService.js';
+import { getEmailProviderStatus, runDueQuoteFollowUps } from './server/emailService.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -395,6 +395,25 @@ app.post('/api/instagram/cron-run', async (req, res) => {
       return res.json({ ok: true, mode: 'single', ...published });
     }
     const result = await runDueScheduledInstagramPosts(adminDb);
+    res.json({ ok: true, ...result });
+  } catch (err) {
+    res.status(err.status || 500).json({ error: err.message });
+  }
+});
+
+app.post('/api/marketing/followup-cron', async (req, res) => {
+  try {
+    const cronSecret = process.env.MARKETING_CRON_SECRET || '';
+    const headerSecret = req.headers['x-cron-secret'];
+    const isCronAuthorized = Boolean(cronSecret && headerSecret && headerSecret === cronSecret);
+    if (!isCronAuthorized) {
+      await verifyAdminRequest(req);
+    }
+    const minAgeHours =
+      typeof req.body?.minAgeHours === 'number' && req.body.minAgeHours >= 1
+        ? req.body.minAgeHours
+        : 48;
+    const result = await runDueQuoteFollowUps(adminDb, { minAgeHours });
     res.json({ ok: true, ...result });
   } catch (err) {
     res.status(err.status || 500).json({ error: err.message });

@@ -201,3 +201,185 @@ export async function sendCommercialQuoteEmail({
   });
   return { sent: true, provider: 'gmail-smtp', messageId: info?.messageId || null };
 }
+
+function buildFollowUp48hHtml({ contactName, companyName, verticalName, estimatedMonthlyUsd }) {
+  const safeName = escapeHtml(contactName || 'Hola');
+  const safeCompany = escapeHtml(companyName || 'tu empresa');
+  const safeVertical = escapeHtml(verticalName || 'Agentes de IA Vektor IA');
+  const estLine = estimatedMonthlyUsd
+    ? ` (plan estimado desde <strong>$${Number(estimatedMonthlyUsd).toLocaleString('en-US')} USD/mes</strong>)`
+    : '';
+
+  return `<!doctype html>
+<html lang="es">
+<head><meta charset="utf-8" /></head>
+<body style="margin:0;padding:24px;background:#f4f5f7;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#111827;">
+  <div style="max-width:600px;margin:0 auto;background:#ffffff;border-radius:14px;overflow:hidden;border:1px solid #e5e7eb;">
+    <div style="background:#0b1019;padding:22px 26px;color:#ffffff;">
+      <div style="font-size:11.5px;letter-spacing:0.08em;text-transform:uppercase;color:#7ee2be;font-weight:700;">VEKTOR IA · VORTEX IA</div>
+      <h1 style="margin:6px 0 0;font-size:20px;line-height:1.3;">¿Pudiste revisar la cotización de ${safeVertical}?</h1>
+    </div>
+    <div style="padding:24px 26px;line-height:1.6;font-size:14.5px;">
+      <p style="margin-top:0;">Hola <strong>${safeName}</strong>,</p>
+      <p>Te escribimos brevemente para confirmar que te haya llegado bien la propuesta que te enviamos hace 48 horas para <strong>${safeCompany}</strong> sobre <strong>${safeVertical}</strong>${estLine}.</p>
+      <div style="background:#ecfdf5;border:1px solid #a7f3d0;border-radius:10px;padding:14px 16px;margin:16px 0;font-size:13.5px;color:#064e3b;">
+        <strong>Recordatorio del Piloto Acotado de 14 días (sin permanencia):</strong><br/>
+        • <strong>Días 1 al 10:</strong> relevamos tu operación, cargamos tu información y armamos el agente a medida.<br/>
+        • <strong>Días 11 al 14:</strong> 4 días de prueba real en vivo midiendo 1 KPI garantizado.
+      </div>
+      <p>Si te quedó alguna duda o querés ver una demo aplicada a tu caso en 15 minutos, podés elegir horario directo por WhatsApp o respondernos a este mismo correo.</p>
+      <div style="margin:22px 0 10px;text-align:center;">
+        <a href="https://wa.me/59897973221?text=Hola%2C%20vi%20el%20seguimiento%20de%20mi%20cotizaci%C3%B3n%20y%20quiero%20agendar%2015%20minutos" style="display:inline-block;background:#0d6e52;color:#ffffff;text-decoration:none;font-weight:700;padding:12px 22px;border-radius:8px;margin:4px;">Agendar 15 min por WhatsApp</a>
+        <a href="https://vektor-agents.cloud.run" style="display:inline-block;background:#0f172a;color:#ffffff;text-decoration:none;font-weight:600;padding:12px 22px;border-radius:8px;margin:4px;">Ver Plataforma Vektor IA</a>
+      </div>
+      <p style="font-size:12.5px;color:#64748b;margin-top:18px;border-top:1px solid #e5e7eb;padding-top:12px;">
+        <strong>Equipo Comercial — Vektor IA (Vortex IA)</strong><br/>
+        ${CENTRAL_EMAIL} · WhatsApp Oficial: +598 97 973 221
+      </p>
+    </div>
+  </div>
+</body>
+</html>`;
+}
+
+export async function sendQuoteFollowUp48hEmail({
+  to,
+  contactName,
+  companyName,
+  verticalName,
+  estimatedMonthlyUsd,
+}) {
+  const status = getEmailProviderStatus();
+  if (!status.configured) {
+    return { sent: false, reason: 'email_not_configured' };
+  }
+  const cleanTo = String(to || '').trim().toLowerCase();
+  if (!cleanTo || cleanTo.endsWith('@vektor-agents.cloud.run')) {
+    return { sent: false, reason: 'invalid_recipient' };
+  }
+  const subject = `Seguimiento rápido — Propuesta Vektor IA para ${companyName || contactName || 'tu empresa'}`;
+  const html = buildFollowUp48hHtml({
+    contactName,
+    companyName,
+    verticalName,
+    estimatedMonthlyUsd,
+  });
+  const bccList = COPY_EMAILS.filter((addr) => addr.toLowerCase() !== cleanTo);
+
+  if (process.env.RESEND_API_KEY) {
+    const res = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${process.env.RESEND_API_KEY}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        from: status.from,
+        to: [cleanTo],
+        bcc: bccList.length > 0 ? bccList : undefined,
+        reply_to: CENTRAL_EMAIL,
+        subject,
+        html,
+      }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(`Resend HTTP ${res.status}: ${data?.message || data?.name || 'error'}`);
+    }
+    return { sent: true, provider: 'resend', messageId: data?.id || null };
+  }
+
+  const smtpUser = process.env.SMTP_USER || CENTRAL_EMAIL;
+  const smtpHost = process.env.SMTP_HOST || 'smtp.gmail.com';
+  const smtpPort = Number(process.env.SMTP_PORT) || 465;
+  const transporter = nodemailer.createTransport({
+    host: smtpHost,
+    port: smtpPort,
+    secure: smtpPort === 465,
+    auth: { user: smtpUser, pass: process.env.SMTP_PASS },
+  });
+  const info = await transporter.sendMail({
+    from: status.from,
+    to: cleanTo,
+    bcc: bccList.length > 0 ? bccList.join(', ') : undefined,
+    replyTo: CENTRAL_EMAIL,
+    subject,
+    html,
+  });
+  return { sent: true, provider: 'gmail-smtp', messageId: info?.messageId || null };
+}
+
+export async function runDueQuoteFollowUps(adminDb, { minAgeHours = 48, maxAgeDays = 14, maxPerRun = 15 } = {}) {
+  const status = getEmailProviderStatus();
+  if (!adminDb || !status.configured) {
+    return { configured: status.configured, checked: 0, due: 0, sent: 0, results: [] };
+  }
+
+  const snap = await adminDb.collection('whatsappSessions').get();
+  const nowMs = Date.now();
+  const minMs = minAgeHours * 3600_000;
+  const maxMs = maxAgeDays * 86_400_000;
+
+  const candidates = [];
+  for (const doc of snap.docs) {
+    const s = doc.data() || {};
+    const email = String(s.quoteEmailSentTo || '').trim().toLowerCase();
+    if (!email || email.endsWith('@vektor-agents.cloud.run')) continue;
+    if (s.lastBookingId) continue; // Already booked a meeting
+    if (s.followUp48hSentAt) continue; // Already followed up
+
+    const sentIso = s.quoteSentAt || s.updatedAt;
+    const sentMs = sentIso ? Date.parse(sentIso) : NaN;
+    if (Number.isNaN(sentMs)) continue;
+    const ageMs = nowMs - sentMs;
+    if (ageMs >= minMs && ageMs <= maxMs) {
+      candidates.push({ id: doc.id, ref: doc.ref, data: s, email });
+    }
+  }
+
+  const due = candidates.slice(0, maxPerRun);
+  const results = [];
+  const nowIso = new Date().toISOString();
+
+  for (const item of due) {
+    try {
+      const r = await sendQuoteFollowUp48hEmail({
+        to: item.email,
+        contactName: item.data.contactName,
+        companyName: item.data.companyName,
+        verticalName: item.data.quoteVerticalName || item.data.verticalSlug || 'Agentes de IA Vektor IA',
+        estimatedMonthlyUsd: item.data.estimatedBudgetUsd,
+      });
+      if (r.sent) {
+        await item.ref.set({ followUp48hSentAt: nowIso, updatedAt: nowIso }, { merge: true });
+        const phone = String(item.data.phone || item.id).replace(/[^\d]/g, '');
+        if (phone) {
+          const propRef = adminDb.collection('proposals').doc(`wa_${phone}`);
+          const propSnap = await propRef.get().catch(() => null);
+          if (propSnap && propSnap.exists) {
+            const prevNotes = String(propSnap.data()?.adminNotes || '');
+            await propRef.set(
+              {
+                adminNotes: `📩 Seguimiento 48h enviado a ${item.email} | ${prevNotes}`.slice(0, 2000),
+                updatedAt: nowIso,
+              },
+              { merge: true }
+            );
+          }
+        }
+      }
+      results.push({ ok: Boolean(r.sent), id: item.id, to: item.email, messageId: r.messageId || null });
+    } catch (err) {
+      results.push({ ok: false, id: item.id, to: item.email, error: err.message });
+    }
+  }
+
+  return {
+    configured: true,
+    checked: snap.size,
+    due: due.length,
+    sent: results.filter((r) => r.ok).length,
+    results,
+  };
+}
+

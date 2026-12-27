@@ -1037,6 +1037,17 @@ export async function processWhatsAppIncoming({
     contactName: (contactName || session.contactName || `WhatsApp +${cleanPhone}`).slice(0, 120),
     contactEmail: resetCtx ? null : detectedEmail,
     quoteEmailSentTo,
+    quoteSentAt: quoteEmailJustSent
+      ? now
+      : resetCtx
+        ? null
+        : session.quoteSentAt || null,
+    quoteVerticalName: quoteEmailJustSent
+      ? matchedAgent?.name || null
+      : resetCtx
+        ? null
+        : session.quoteVerticalName || null,
+    followUp48hSentAt: quoteEmailJustSent || resetCtx ? null : session.followUp48hSentAt || null,
     verticalSlug: resetCtx ? null : decision.verticalSlug || session.verticalSlug || null,
     companyName: resetCtx ? null : decision.companyName || session.companyName || null,
     monthlyVolume: resetCtx ? null : decision.monthlyVolume || session.monthlyVolume || null,
