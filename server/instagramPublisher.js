@@ -1,5 +1,17 @@
+import fs from 'node:fs';
+
 const GRAPH_VERSION = 'v21.0';
 const BASE_URL = 'https://vektor-agents.cloud.run';
+const DEFAULT_FB_PAGE_ID = process.env.FACEBOOK_PAGE_ID || '1167221399818795';
+
+let DAILY_REELS_20 = [];
+try {
+  DAILY_REELS_20 = JSON.parse(
+    fs.readFileSync(new URL('./dailyReelsQueue.json', import.meta.url), 'utf8')
+  );
+} catch {
+  DAILY_REELS_20 = [];
+}
 
 function buildScheduledIso(daysAhead, uruguayHour = 11) {
   const d = new Date(Date.now() + daysAhead * 86_400_000);
@@ -111,6 +123,16 @@ export function getDefaultInstagramQueue() {
       scheduledAt: buildScheduledIso(17, 11),
       order: 9,
     },
+    ...DAILY_REELS_20.map((r, idx) => ({
+      id: r.id,
+      title: r.title,
+      mediaType: 'REELS',
+      mediaUrl: `${BASE_URL}/marketing/${r.filename}`,
+      caption: r.caption,
+      status: 'scheduled',
+      scheduledAt: buildScheduledIso(r.daysAhead || idx + 1, 11),
+      order: r.order || 10 + idx,
+    })),
   ];
 }
 
@@ -347,6 +369,47 @@ export async function ensureInstagramQueueSeeded(adminDb) {
     .sort((a, b) => (a.order ?? 99) - (b.order ?? 99));
 }
 
+async function publishToFacebookPageIfPermitted(post, accessToken = getInstagramToken()) {
+  if (!accessToken || !DEFAULT_FB_PAGE_ID) return { crossposted: false, reason: 'missing_config' };
+  try {
+    const accountsRes = await fetch(
+      `https://graph.facebook.com/${GRAPH_VERSION}/me/accounts?fields=id,name,access_token`,
+      { headers: { Authorization: `Bearer ${accessToken}` } }
+    );
+    const accountsData = await accountsRes.json().catch(() => ({}));
+    const page = (accountsData?.data || []).find((p) => String(p.id) === String(DEFAULT_FB_PAGE_ID));
+    const pageToken = page?.access_token;
+    if (!pageToken) return { crossposted: false, reason: 'page_token_unavailable' };
+
+    const isVideo = String(post.mediaType || '').toUpperCase() === 'REELS';
+    const endpoint = isVideo
+      ? `https://graph.facebook.com/${GRAPH_VERSION}/${encodeURIComponent(DEFAULT_FB_PAGE_ID)}/videos`
+      : `https://graph.facebook.com/${GRAPH_VERSION}/${encodeURIComponent(DEFAULT_FB_PAGE_ID)}/photos`;
+    const body = isVideo
+      ? { file_url: post.mediaUrl, description: String(post.caption || '').slice(0, 2200) }
+      : { url: post.mediaUrl, caption: String(post.caption || '').slice(0, 2200) };
+
+    const fbRes = await fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${pageToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(body),
+    });
+    const fbData = await fbRes.json().catch(() => ({}));
+    if (!fbRes.ok || fbData?.error) {
+      return {
+        crossposted: false,
+        reason: fbData?.error?.message || `HTTP ${fbRes.status}`,
+      };
+    }
+    return { crossposted: true, fbPostId: fbData.id || fbData.post_id || null };
+  } catch (err) {
+    return { crossposted: false, reason: err.message };
+  }
+}
+
 export async function publishQueueItemById(adminDb, postId) {
   if (!adminDb) throw new Error('Firestore no disponible.');
   const ref = adminDb.collection('instagramPosts').doc(postId);
@@ -360,15 +423,18 @@ export async function publishQueueItemById(adminDb, postId) {
   const now = new Date().toISOString();
   try {
     const published = await publishToInstagramGraph(post);
+    const fb = await publishToFacebookPageIfPermitted(post);
     await ref.update({
       status: 'published',
       igMediaId: published.mediaId,
       permalink: published.permalink,
+      fbPostId: fb.fbPostId || null,
+      fbCrosspostStatus: fb.crossposted ? 'published' : fb.reason || 'skipped',
       publishedAt: now,
       lastError: null,
       updatedAt: now,
     });
-    return { ok: true, id: postId, ...published };
+    return { ok: true, id: postId, ...published, facebook: fb };
   } catch (err) {
     await ref.update({
       status: 'failed',
