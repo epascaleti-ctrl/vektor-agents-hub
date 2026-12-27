@@ -13,6 +13,15 @@ try {
   DAILY_REELS_20 = [];
 }
 
+let CAROUSELS_5 = [];
+try {
+  CAROUSELS_5 = JSON.parse(
+    fs.readFileSync(new URL('./carouselsQueue.json', import.meta.url), 'utf8')
+  );
+} catch {
+  CAROUSELS_5 = [];
+}
+
 function buildScheduledIso(daysAhead, uruguayHour = 11) {
   const d = new Date(Date.now() + daysAhead * 86_400_000);
   const yyyy = d.getUTCFullYear();
@@ -132,6 +141,17 @@ export function getDefaultInstagramQueue() {
       status: 'scheduled',
       scheduledAt: buildScheduledIso(r.daysAhead || idx + 1, 11),
       order: r.order || 10 + idx,
+    })),
+    ...CAROUSELS_5.map((c, idx) => ({
+      id: c.id,
+      title: c.title,
+      mediaType: 'CAROUSEL',
+      mediaUrl: `${BASE_URL}/${c.carouselPaths[0]}`,
+      carouselUrls: c.carouselPaths.map((p) => `${BASE_URL}/${p}`),
+      caption: c.caption,
+      status: 'scheduled',
+      scheduledAt: buildScheduledIso(c.daysAhead || (idx + 1) * 4, 10),
+      order: c.order || 31 + idx,
     })),
   ];
 }
@@ -264,40 +284,91 @@ export async function publishToInstagramGraph(post, accessToken = getInstagramTo
   }
   const igUserId = resolved.account.id;
   const mediaType = String(post.mediaType || 'IMAGE').toUpperCase();
-  const payload =
-    mediaType === 'REELS'
-      ? {
-          media_type: 'REELS',
-          video_url: post.mediaUrl,
-          caption: String(post.caption || '').slice(0, 2200),
-          share_to_feed: true,
+  const caption = String(post.caption || '').slice(0, 2200);
+  let creationId = null;
+
+  if (mediaType === 'CAROUSEL' && Array.isArray(post.carouselUrls) && post.carouselUrls.length >= 2) {
+    const childIds = [];
+    for (const imgUrl of post.carouselUrls.slice(0, 10)) {
+      const childRes = await fetch(
+        `https://graph.facebook.com/${GRAPH_VERSION}/${encodeURIComponent(igUserId)}/media`,
+        {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${accessToken}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ image_url: imgUrl, is_carousel_item: true }),
         }
-      : {
-          image_url: post.mediaUrl,
-          caption: String(post.caption || '').slice(0, 2200),
-        };
-
-  // 1. Create media container
-  const createRes = await fetch(
-    `https://graph.facebook.com/${GRAPH_VERSION}/${encodeURIComponent(igUserId)}/media`,
-    {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${accessToken}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify(payload),
+      );
+      const childData = await childRes.json();
+      if (!childRes.ok || !childData?.id) {
+        throw new Error(
+          `Error creando lámina de carrusel: ${childData?.error?.message || `HTTP ${childRes.status}`}`
+        );
+      }
+      childIds.push(childData.id);
     }
-  );
-  const createData = await createRes.json();
-  if (!createRes.ok || !createData?.id) {
-    throw new Error(
-      `Error creando contenedor en Instagram: ${createData?.error?.message || `HTTP ${createRes.status}`}`
-    );
-  }
 
-  // 2. Wait for processing (mandatory for REELS, recommended for IMAGE)
-  await waitForContainerReady(createData.id, accessToken, mediaType === 'REELS' ? 55_000 : 15_000);
+    const parentRes = await fetch(
+      `https://graph.facebook.com/${GRAPH_VERSION}/${encodeURIComponent(igUserId)}/media`,
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          media_type: 'CAROUSEL',
+          children: childIds.join(','),
+          caption,
+        }),
+      }
+    );
+    const parentData = await parentRes.json();
+    if (!parentRes.ok || !parentData?.id) {
+      throw new Error(
+        `Error creando contenedor de carrusel: ${parentData?.error?.message || `HTTP ${parentRes.status}`}`
+      );
+    }
+    creationId = parentData.id;
+    await waitForContainerReady(creationId, accessToken, 25_000);
+  } else {
+    const payload =
+      mediaType === 'REELS'
+        ? {
+            media_type: 'REELS',
+            video_url: post.mediaUrl,
+            caption,
+            share_to_feed: true,
+          }
+        : {
+            image_url: post.mediaUrl,
+            caption,
+          };
+
+    // 1. Create media container
+    const createRes = await fetch(
+      `https://graph.facebook.com/${GRAPH_VERSION}/${encodeURIComponent(igUserId)}/media`,
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(payload),
+      }
+    );
+    const createData = await createRes.json();
+    if (!createRes.ok || !createData?.id) {
+      throw new Error(
+        `Error creando contenedor en Instagram: ${createData?.error?.message || `HTTP ${createRes.status}`}`
+      );
+    }
+    creationId = createData.id;
+    // 2. Wait for processing (mandatory for REELS, recommended for IMAGE)
+    await waitForContainerReady(creationId, accessToken, mediaType === 'REELS' ? 55_000 : 15_000);
+  }
 
   // 3. Publish container
   const pubRes = await fetch(
@@ -308,7 +379,7 @@ export async function publishToInstagramGraph(post, accessToken = getInstagramTo
         Authorization: `Bearer ${accessToken}`,
         'Content-Type': 'application/json',
       },
-      body: JSON.stringify({ creation_id: createData.id }),
+      body: JSON.stringify({ creation_id: creationId }),
     }
   );
   const pubData = await pubRes.json();
@@ -381,7 +452,51 @@ async function publishToFacebookPageIfPermitted(post, accessToken = getInstagram
     const pageToken = page?.access_token;
     if (!pageToken) return { crossposted: false, reason: 'page_token_unavailable' };
 
-    const isVideo = String(post.mediaType || '').toUpperCase() === 'REELS';
+    const mediaType = String(post.mediaType || '').toUpperCase();
+    if (mediaType === 'CAROUSEL' && Array.isArray(post.carouselUrls) && post.carouselUrls.length >= 2) {
+      const attached = [];
+      for (const imgUrl of post.carouselUrls.slice(0, 10)) {
+        const upRes = await fetch(
+          `https://graph.facebook.com/${GRAPH_VERSION}/${encodeURIComponent(DEFAULT_FB_PAGE_ID)}/photos`,
+          {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${pageToken}`,
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({ url: imgUrl, published: false }),
+          }
+        );
+        const upData = await upRes.json().catch(() => ({}));
+        if (upRes.ok && upData?.id) {
+          attached.push({ media_fbid: upData.id });
+        }
+      }
+      if (attached.length === 0) {
+        return { crossposted: false, reason: 'fb_carousel_upload_failed' };
+      }
+      const feedRes = await fetch(
+        `https://graph.facebook.com/${GRAPH_VERSION}/${encodeURIComponent(DEFAULT_FB_PAGE_ID)}/feed`,
+        {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${pageToken}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            message: String(post.caption || '').slice(0, 2200),
+            attached_media: attached,
+          }),
+        }
+      );
+      const feedData = await feedRes.json().catch(() => ({}));
+      if (!feedRes.ok || feedData?.error) {
+        return { crossposted: false, reason: feedData?.error?.message || `HTTP ${feedRes.status}` };
+      }
+      return { crossposted: true, fbPostId: feedData.id || null };
+    }
+
+    const isVideo = mediaType === 'REELS';
     const endpoint = isVideo
       ? `https://graph.facebook.com/${GRAPH_VERSION}/${encodeURIComponent(DEFAULT_FB_PAGE_ID)}/videos`
       : `https://graph.facebook.com/${GRAPH_VERSION}/${encodeURIComponent(DEFAULT_FB_PAGE_ID)}/photos`;
@@ -408,6 +523,137 @@ async function publishToFacebookPageIfPermitted(post, accessToken = getInstagram
   } catch (err) {
     return { crossposted: false, reason: err.message };
   }
+}
+
+function buildAutoCommentReply(commentText, username) {
+  const lower = String(commentText || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+  const mention = username ? `@${username} ` : '';
+
+  if (/\b(auditor|factura|iva|contable)\b/.test(lower)) {
+    return `${mention}¡Hola! 🙌 Podés probar el Auditor de Facturas e IVA gratis ahora en https://vektor-agents.cloud.run (pestaña Auditor Facturas) o escribirnos al WhatsApp +598 97 973 221 para verlo aplicado a tu estudio/empresa.`;
+  }
+  if (/\b(partner|socio|comision|alianza)\b/.test(lower)) {
+    return `${mention}¡Genial! 🤝 Nuestro Programa Partner ofrece 15% a 20% de comisión recurrente mensual. Escribinos 'Partner' al WhatsApp +598 97 973 221 o a vortexiauy@gmail.com y te enviamos las condiciones.`;
+  }
+  if (/\b(piloto|precio|costo|cotizacion|cuanto|presupuesto)\b/.test(lower)) {
+    return `${mention}¡Hola! 🚀 Trabajamos con Piloto Acotado de 14 días (10 días de armado + 4 en vivo). Escribí 'Hola' a nuestro WhatsApp IA +598 97 973 221 y recibís cotización al instante en tu correo.`;
+  }
+  if (/\b(demo|ia|info|informacion|quiero|interesa|whatsapp|hola)\b/.test(lower)) {
+    return `${mention}¡Hola! ⚡ Podés probar nuestro Agente IA en vivo ahora mismo mandando 'Hola' al WhatsApp +598 97 973 221 o explorar la demo gratis en https://vektor-agents.cloud.run.`;
+  }
+  return null;
+}
+
+export async function runInstagramCommentAutoReplies(adminDb, accessToken = getInstagramToken()) {
+  if (!accessToken) {
+    return { ok: false, reason: 'missing_token', checkedMedia: 0, replied: 0, results: [] };
+  }
+  const resolved = await resolveInstagramAccount(accessToken);
+  if (!resolved.connected || !resolved.account?.id) {
+    return { ok: false, reason: resolved.reason || 'ig_not_connected', checkedMedia: 0, replied: 0, results: [] };
+  }
+  const igUserId = resolved.account.id;
+  const ownUsername = String(resolved.account.username || 'vortexiauy4').toLowerCase();
+
+  const mediaRes = await fetch(
+    `https://graph.facebook.com/${GRAPH_VERSION}/${encodeURIComponent(igUserId)}/media?fields=id,permalink&limit=12`,
+    { headers: { Authorization: `Bearer ${accessToken}` } }
+  );
+  const mediaData = await mediaRes.json().catch(() => ({}));
+  if (!mediaRes.ok || mediaData?.error) {
+    return {
+      ok: false,
+      reason: mediaData?.error?.message || `HTTP ${mediaRes.status}`,
+      checkedMedia: 0,
+      replied: 0,
+      results: [],
+    };
+  }
+
+  const mediaItems = mediaData.data || [];
+  const results = [];
+  let permissionMissing = false;
+  const nowIso = new Date().toISOString();
+
+  for (const media of mediaItems) {
+    const cRes = await fetch(
+      `https://graph.facebook.com/${GRAPH_VERSION}/${encodeURIComponent(media.id)}/comments?fields=id,text,username,timestamp&limit=25`,
+      { headers: { Authorization: `Bearer ${accessToken}` } }
+    );
+    const cData = await cRes.json().catch(() => ({}));
+    if (!cRes.ok || cData?.error) {
+      const msg = cData?.error?.message || `HTTP ${cRes.status}`;
+      if (/permission|(#10)|(#200)|instagram_manage_comments/i.test(msg)) {
+        permissionMissing = true;
+        break;
+      }
+      continue;
+    }
+
+    for (const comment of cData.data || []) {
+      const author = String(comment.username || '').toLowerCase();
+      if (!comment.id || author === ownUsername) continue;
+
+      const replyMessage = buildAutoCommentReply(comment.text, comment.username);
+      if (!replyMessage) continue;
+
+      if (adminDb) {
+        const logRef = adminDb.collection('instagramCommentReplies').doc(String(comment.id));
+        const seen = await logRef.get().catch(() => null);
+        if (seen && seen.exists) continue;
+      }
+
+      const rRes = await fetch(
+        `https://graph.facebook.com/${GRAPH_VERSION}/${encodeURIComponent(comment.id)}/replies`,
+        {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${accessToken}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ message: replyMessage }),
+        }
+      );
+      const rData = await rRes.json().catch(() => ({}));
+      if (!rRes.ok || rData?.error) {
+        const msg = rData?.error?.message || `HTTP ${rRes.status}`;
+        if (/permission|(#10)|(#200)|instagram_manage_comments/i.test(msg)) {
+          permissionMissing = true;
+          break;
+        }
+        results.push({ ok: false, commentId: comment.id, username: comment.username, error: msg });
+        continue;
+      }
+
+      if (adminDb) {
+        await adminDb
+          .collection('instagramCommentReplies')
+          .doc(String(comment.id))
+          .set({
+            commentId: comment.id,
+            mediaId: media.id,
+            username: comment.username || null,
+            text: String(comment.text || '').slice(0, 400),
+            replyId: rData.id || null,
+            replyMessage,
+            repliedAt: nowIso,
+          });
+      }
+      results.push({ ok: true, commentId: comment.id, username: comment.username, replyId: rData.id || null });
+    }
+    if (permissionMissing) break;
+  }
+
+  return {
+    ok: !permissionMissing,
+    needsPermission: permissionMissing ? 'instagram_manage_comments' : null,
+    checkedMedia: mediaItems.length,
+    replied: results.filter((r) => r.ok).length,
+    results,
+  };
 }
 
 export async function publishQueueItemById(adminDb, postId) {

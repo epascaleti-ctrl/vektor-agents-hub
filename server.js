@@ -19,6 +19,7 @@ import {
   getInstagramStatus,
   publishQueueItemById,
   runDueScheduledInstagramPosts,
+  runInstagramCommentAutoReplies,
 } from './server/instagramPublisher.js';
 import { getEmailProviderStatus, runDueQuoteFollowUps } from './server/emailService.js';
 
@@ -415,6 +416,21 @@ app.post('/api/marketing/followup-cron', async (req, res) => {
         : 48;
     const result = await runDueQuoteFollowUps(adminDb, { minAgeHours });
     res.json({ ok: true, ...result });
+  } catch (err) {
+    res.status(err.status || 500).json({ error: err.message });
+  }
+});
+
+app.post('/api/instagram/comments-cron', async (req, res) => {
+  try {
+    const cronSecret = process.env.MARKETING_CRON_SECRET || '';
+    const headerSecret = req.headers['x-cron-secret'];
+    const isCronAuthorized = Boolean(cronSecret && headerSecret && headerSecret === cronSecret);
+    if (!isCronAuthorized) {
+      await verifyAdminRequest(req);
+    }
+    const result = await runInstagramCommentAutoReplies(adminDb);
+    res.json(result);
   } catch (err) {
     res.status(err.status || 500).json({ error: err.message });
   }

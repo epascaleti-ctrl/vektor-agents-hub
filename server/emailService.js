@@ -114,7 +114,8 @@ function buildQuoteEmailHtml({
 
       <p style="font-size:12.5px;color:#64748b;margin-top:20px;border-top:1px solid #e5e7eb;padding-top:14px;">
         ¿Preferís responder por correo? Simplemente contestá a <strong>${CENTRAL_EMAIL}</strong> o escribinos por WhatsApp al <strong>+598 97 973 221</strong>.<br/>
-        <strong>Vektor IA</strong> · Plataforma desarrollada por <strong>Vortex IA</strong> (Uruguay · LATAM · España)${phone ? ` · Ref. WA +${escapeHtml(phone)}` : ''}
+        <strong>Vektor IA</strong> · Plataforma desarrollada por <strong>Vortex IA</strong> (Uruguay · LATAM · España)${phone ? ` · Ref. WA +${escapeHtml(phone)}` : ''}<br/>
+        Seguinos en <a href="https://www.instagram.com/vortexiauy4/" style="color:#0d6e52;font-weight:700;text-decoration:none;">Instagram @vortexiauy4</a> · <a href="https://www.facebook.com/1167221399818795" style="color:#0d6e52;font-weight:700;text-decoration:none;">Facebook Vortex AI</a>
       </p>
     </div>
   </div>
@@ -234,7 +235,8 @@ function buildFollowUp48hHtml({ contactName, companyName, verticalName, estimate
       </div>
       <p style="font-size:12.5px;color:#64748b;margin-top:18px;border-top:1px solid #e5e7eb;padding-top:12px;">
         <strong>Equipo Comercial — Vektor IA (Vortex IA)</strong><br/>
-        ${CENTRAL_EMAIL} · WhatsApp Oficial: +598 97 973 221
+        ${CENTRAL_EMAIL} · WhatsApp Oficial: +598 97 973 221<br/>
+        <a href="https://www.instagram.com/vortexiauy4/" style="color:#0d6e52;font-weight:700;text-decoration:none;">Instagram @vortexiauy4</a> · <a href="https://www.facebook.com/1167221399818795" style="color:#0d6e52;font-weight:700;text-decoration:none;">Facebook Vortex AI</a>
       </p>
     </div>
   </div>

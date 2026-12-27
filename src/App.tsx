@@ -865,8 +865,37 @@ export function App() {
               <strong>Vektor IA</strong> (desarrollado por <strong>Vortex IA</strong>) ·
               Plataforma comercial B2B de agentes autónomos · Piloto 14 días (10 + 4).
             </span>
-            <span className="mono" style={{ fontSize: 12 }}>
-              vortexiauy@gmail.com · WhatsApp +598 97 973 221
+            <span className="mono" style={{ fontSize: 12, display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center' }}>
+              <a href="mailto:vortexiauy@gmail.com" style={{ color: 'inherit', textDecoration: 'underline' }}>
+                vortexiauy@gmail.com
+              </a>
+              <span>·</span>
+              <a
+                href="https://wa.me/59897973221?text=Hola%2C%20vengo%20desde%20la%20web%20de%20Vektor%20IA"
+                target="_blank"
+                rel="noopener noreferrer"
+                style={{ color: 'inherit', textDecoration: 'underline' }}
+              >
+                WhatsApp +598 97 973 221
+              </a>
+              <span>·</span>
+              <a
+                href="https://www.instagram.com/vortexiauy4/"
+                target="_blank"
+                rel="noopener noreferrer"
+                style={{ color: '#0d6e52', fontWeight: 700, textDecoration: 'underline' }}
+              >
+                Instagram @vortexiauy4
+              </a>
+              <span>·</span>
+              <a
+                href="https://www.facebook.com/1167221399818795"
+                target="_blank"
+                rel="noopener noreferrer"
+                style={{ color: '#0d6e52', fontWeight: 700, textDecoration: 'underline' }}
+              >
+                Facebook Vortex AI
+              </a>
             </span>
           </div>
         </footer>
