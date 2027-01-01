@@ -532,17 +532,23 @@ function buildAutoCommentReply(commentText, username) {
     .replace(/[\u0300-\u036f]/g, '');
   const mention = username ? `@${username} ` : '';
 
-  if (/\b(auditor|factura|iva|contable)\b/.test(lower)) {
-    return `${mention}¡Hola! 🙌 Podés probar el Auditor de Facturas e IVA gratis ahora en https://vektor-agents.cloud.run (pestaña Auditor Facturas) o escribirnos al WhatsApp +598 97 973 221 para verlo aplicado a tu estudio/empresa.`;
+  if (/\b(prompts?|plantillas?|recursos?|gratis|kit)\b/.test(lower)) {
+    return `${mention}¡Listo! 🎁 Acá tenés el Pack de 25 Prompts IA + plantillas gratis para descargar ahora mismo: https://vektor-agents.cloud.run/recursos — Seguinos en @vortexiauy4 que subimos kits nuevos cada semana 🙌`;
+  }
+  if (/\b(guia|whatsapp|guiones?|seguimiento)\b/.test(lower)) {
+    return `${mention}¡Acá va! 📲 Descargá gratis la Guía y Guiones de WhatsApp 24/7 + seguimiento 48 h en https://vektor-agents.cloud.run/recursos o probá el Agente IA en vivo mandando 'Hola' al +598 97 973 221 ⚡`;
+  }
+  if (/\b(auditor|factura|facturas|iva|contable)\b/.test(lower)) {
+    return `${mention}¡Hola! 🙌 Bajá la plantilla CSV y probá el Auditor de Facturas e IVA 100% gratis en https://vektor-agents.cloud.run/recursos (o escribinos al WhatsApp +598 97 973 221).`;
   }
   if (/\b(partner|socio|comision|alianza)\b/.test(lower)) {
-    return `${mention}¡Genial! 🤝 Nuestro Programa Partner ofrece 15% a 20% de comisión recurrente mensual. Escribinos 'Partner' al WhatsApp +598 97 973 221 o a vortexiauy@gmail.com y te enviamos las condiciones.`;
+    return `${mention}¡Genial! 🤝 Nuestro Programa Partner ofrece 15% a 20% de comisión recurrente mensual en USD. Escribinos 'Partner' al WhatsApp +598 97 973 221 o a vortexiauy@gmail.com y te enviamos el kit.`;
   }
   if (/\b(piloto|precio|costo|cotizacion|cuanto|presupuesto)\b/.test(lower)) {
     return `${mention}¡Hola! 🚀 Trabajamos con Piloto Acotado de 14 días (10 días de armado + 4 en vivo). Escribí 'Hola' a nuestro WhatsApp IA +598 97 973 221 y recibís cotización al instante en tu correo.`;
   }
-  if (/\b(demo|ia|info|informacion|quiero|interesa|whatsapp|hola)\b/.test(lower)) {
-    return `${mention}¡Hola! ⚡ Podés probar nuestro Agente IA en vivo ahora mismo mandando 'Hola' al WhatsApp +598 97 973 221 o explorar la demo gratis en https://vektor-agents.cloud.run.`;
+  if (/\b(demo|ia|info|informacion|quiero|interesa|hola)\b/.test(lower)) {
+    return `${mention}¡Hola! ⚡ Probá nuestro Agente IA en vivo mandando 'Hola' al WhatsApp +598 97 973 221 o bajá nuestros recursos gratis en https://vektor-agents.cloud.run/recursos 🙌`;
   }
   return null;
 }

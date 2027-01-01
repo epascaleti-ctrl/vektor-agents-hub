@@ -22,6 +22,12 @@ import {
   runInstagramCommentAutoReplies,
 } from './server/instagramPublisher.js';
 import { getEmailProviderStatus, runDueQuoteFollowUps } from './server/emailService.js';
+import {
+  getAuditorTemplateCsv,
+  renderGuionesWhatsappHtml,
+  renderPromptsPackHtml,
+  renderRecursosHubHtml,
+} from './server/viralResourcesPage.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -433,6 +439,56 @@ app.post('/api/instagram/comments-cron', async (req, res) => {
     res.json(result);
   } catch (err) {
     res.status(err.status || 500).json({ error: err.message });
+  }
+});
+
+app.get('/recursos', (_req, res) => {
+  res.setHeader('Content-Type', 'text/html; charset=utf-8');
+  res.send(renderRecursosHubHtml());
+});
+
+app.get('/recursos/descargar/prompts', (_req, res) => {
+  res.setHeader('Content-Type', 'text/html; charset=utf-8');
+  res.send(renderPromptsPackHtml());
+});
+
+app.get('/recursos/descargar/guiones-whatsapp', (_req, res) => {
+  res.setHeader('Content-Type', 'text/html; charset=utf-8');
+  res.send(renderGuionesWhatsappHtml());
+});
+
+app.get('/recursos/descargar/auditor-iva', (_req, res) => {
+  res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+  res.setHeader('Content-Disposition', 'attachment; filename="plantilla_auditor_facturas_vektor_ia.csv"');
+  res.send(getAuditorTemplateCsv());
+});
+
+app.post('/api/recursos/lead', async (req, res) => {
+  try {
+    const name = String(req.body?.name || '').trim().slice(0, 120);
+    const email = String(req.body?.email || '').trim().toLowerCase().slice(0, 160);
+    const phone = String(req.body?.phone || '').trim().slice(0, 40);
+    if (!name || !email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      return res.status(400).json({ error: 'Nombre y correo válidos son obligatorios.' });
+    }
+    if (adminDb) {
+      const now = new Date().toISOString();
+      await adminDb.collection('leads').add({
+        fullName: name,
+        company: name,
+        email,
+        phone: phone || null,
+        verticalInterest: 'Kit Recursos IA Gratis (/recursos)',
+        source: 'viral_recursos',
+        status: 'new',
+        notes: 'Suscripto desde el Hub Viral /recursos (descarga gratuita).',
+        createdAt: now,
+        updatedAt: now,
+      });
+    }
+    res.json({ ok: true });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
   }
 });
 
