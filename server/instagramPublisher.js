@@ -332,7 +332,7 @@ export async function publishToInstagramGraph(post, accessToken = getInstagramTo
       );
     }
     creationId = parentData.id;
-    await waitForContainerReady(creationId, accessToken, 25_000);
+    await waitForContainerReady(creationId, accessToken, 60_000);
   } else {
     const payload =
       mediaType === 'REELS'
@@ -367,7 +367,7 @@ export async function publishToInstagramGraph(post, accessToken = getInstagramTo
     }
     creationId = createData.id;
     // 2. Wait for processing (mandatory for REELS, recommended for IMAGE)
-    await waitForContainerReady(creationId, accessToken, mediaType === 'REELS' ? 55_000 : 15_000);
+    await waitForContainerReady(creationId, accessToken, mediaType === 'REELS' ? 135_000 : 25_000);
   }
 
   // 3. Publish container
@@ -682,11 +682,24 @@ export async function publishQueueItemById(adminDb, postId) {
     });
     return { ok: true, id: postId, ...published, facebook: fb };
   } catch (err) {
-    await ref.update({
-      status: 'failed',
-      lastError: String(err.message || err).slice(0, 500),
-      updatedAt: now,
-    });
+    const errMsg = String(err.message || err).slice(0, 500);
+    const retries = Number(post.retryCount || 0);
+    const isTransient = /tiempo agotado|timeout|temporar|try again|please retry|500|502|503|504/i.test(errMsg);
+    if (isTransient && retries < 3) {
+      await ref.update({
+        status: 'scheduled',
+        retryCount: retries + 1,
+        lastError: `Reintento ${retries + 1}/3 pendiente: ${errMsg}`,
+        updatedAt: now,
+      });
+    } else {
+      await ref.update({
+        status: 'failed',
+        retryCount: retries + 1,
+        lastError: errMsg,
+        updatedAt: now,
+      });
+    }
     throw err;
   }
 }
